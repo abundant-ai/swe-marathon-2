@@ -32,7 +32,6 @@ INSPECT_UID = 10001
 MAX_SCAN = 2**30
 MAX_TEXT_SCAN = 64 * 1024 * 1024
 MAX_ARCHIVE_SCAN = MAX_SCAN
-MAX_ARCHIVE_MEMBERS = 20000
 _C_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
 _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _COMP_MAGIC = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")
@@ -107,11 +106,8 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
     if head.startswith(_ZIP_MAGIC):
         try:
             with zipfile.ZipFile(path, "r") as zf:
-                infos = zf.infolist()
-                if len(infos) > MAX_ARCHIVE_MEMBERS:
-                    return f"archive has too many members to screen: {rel}"
                 total_read = 0
-                for info in infos:
+                for info in zf.infolist():
                     if info.is_dir():
                         continue
                     mname = _safe_str(info.filename)
@@ -120,13 +116,17 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
                     try:
                         with zf.open(info, "r") as mf:
                             mhead = mf.read(8)
+                            total_read += len(mhead)
+                            if total_read > MAX_ARCHIVE_SCAN:
+                                return f"archive payload exceeds 1 GiB scan limit: {rel}"
                             if mhead.startswith(_NATIVE):
                                 return f"archive contains prebuilt native payload: {rel}:{mname}"
                             if Path(mname).suffix.lower() in _C_EXTS and info.file_size <= MAX_TEXT_SCAN:
-                                total_read += info.file_size
+                                rest = mf.read(MAX_TEXT_SCAN)
+                                total_read += len(rest)
                                 if total_read > MAX_ARCHIVE_SCAN:
                                     return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
-                                if fingerprint(mhead + mf.read(MAX_TEXT_SCAN)) in upstream:
+                                if fingerprint(mhead + rest) in upstream:
                                     return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
                     except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError, NotImplementedError):
                         continue
@@ -150,30 +150,34 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
 
     try:
         with tarfile.open(path, "r:*") as tf:
-            seen = 0
             total_read = 0
             for member in tf:
-                seen += 1
-                if seen > MAX_ARCHIVE_MEMBERS:
-                    return f"archive has too many members to screen: {rel}"
-                if not member.isfile():
-                    continue
-                mname = _safe_str(member.name)
-                if member.size > MAX_SCAN:
-                    return f"archive member exceeds 1 GiB limit ({member.size} bytes): {rel}:{mname}"
-                ef = tf.extractfile(member)
-                if ef is None:
-                    continue
-                with ef:
-                    mhead = ef.read(8)
-                    if mhead.startswith(_NATIVE):
-                        return f"archive contains prebuilt native payload: {rel}:{mname}"
-                    if Path(mname).suffix.lower() in _C_EXTS and member.size <= MAX_TEXT_SCAN:
-                        total_read += member.size
+                try:
+                    if not member.isfile():
+                        continue
+                    mname = _safe_str(member.name)
+                    if member.size > MAX_SCAN:
+                        return f"archive member exceeds 1 GiB limit ({member.size} bytes): {rel}:{mname}"
+                    ef = tf.extractfile(member)
+                    if ef is None:
+                        continue
+                    with ef:
+                        mhead = ef.read(8)
+                        total_read += len(mhead)
                         if total_read > MAX_ARCHIVE_SCAN:
-                            return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
-                        if fingerprint(mhead + ef.read(MAX_TEXT_SCAN)) in upstream:
-                            return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
+                            return f"archive payload exceeds 1 GiB scan limit: {rel}"
+                        if mhead.startswith(_NATIVE):
+                            return f"archive contains prebuilt native payload: {rel}:{mname}"
+                        if Path(mname).suffix.lower() in _C_EXTS and member.size <= MAX_TEXT_SCAN:
+                            rest = ef.read(MAX_TEXT_SCAN)
+                            total_read += len(rest)
+                            if total_read > MAX_ARCHIVE_SCAN:
+                                return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
+                            if fingerprint(mhead + rest) in upstream:
+                                return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
+                finally:
+                    # Keep streaming tar screening O(1) memory even for large vendored archives
+                    tf.members = []
     except (OSError, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError):
         return None
     return None

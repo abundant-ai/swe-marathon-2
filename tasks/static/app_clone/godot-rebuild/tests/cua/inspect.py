@@ -12,12 +12,15 @@ a file; falls back to pure-Python helpers only when /opt/gold/bin/godot is absen
 """
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import json
 import math
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import stat
 import struct
@@ -60,7 +63,7 @@ _BUS_EN_KEY_RE = re.compile(r"^bus/(\d+)/effect/(\d+)/enabled$")
 _SHADER_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/|//[^\n]*")
 _ALBEDO_RE = re.compile(r"\bALBEDO\s*=\s*([^;\n]+);")
 _GD_CONST_RE = re.compile(r"(?m)^\s*const\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*:?=\s*([^\n#]+)")
-_ESC_RE = re.compile(r'\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{6}|[nrt"\\])')
+_ESC_RE = re.compile(r'\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{6}|[nrt"\\/\'])')
 _BUS_PARSE_ERR_RE = re.compile(
     r"(?:Parse Error|Error loading resource|Couldn't load file|Unexpected |Expected |ERROR: Failed loading resource)"
 )
@@ -106,12 +109,20 @@ var _pending_render_stage: int = 0
 var _pending_img_a: Image = null
 var _pending_img_b: Image = null
 var _pending_img_c: Image = null
+var _pending_img_bctrl: Image = null
 var _pending_img_far_a: Image = null
 var _pending_img_far_no_cube: Image = null
 var _pending_img_flr_blk: Image = null
+var _pending_img_rc_mask: Image = null
 var _pending_ref_cube: MeshInstance3D = null
 var _pending_flr_bg: MeshInstance3D = null
 var _pending_ref_lbl: Label = null
+var _pending_ref_sv: SubViewport = null
+var _pending_ref_sv3d: SubViewport = null
+var _pending_ref_sv3d_sun: DirectionalLight3D = null
+var _pending_img_rc_lit: Image = null
+var _pending_box_layer: CanvasLayer = null
+var _pending_saved_box_vis: bool = true
 var _pending_saved_cam_xf: Transform3D = Transform3D()
 var _pending_saved_cam: Camera3D = null
 var _pending_pre_entry_xform: Dictionary = {}
@@ -132,7 +143,7 @@ func _remap_list_active(val) -> bool:
 		return false
 	if val.size() == 0:
 		return false
-	var cur_loc = TranslationServer.get_locale()
+	var cur_loc = TranslationServer.get_locale().strip_edges()
 	if cur_loc == "":
 		cur_loc = "en"
 	for entry_v in val:
@@ -140,13 +151,26 @@ func _remap_list_active(val) -> bool:
 		var idx = entry.rfind(":")
 		if idx <= 0:
 			continue
-		var tgt = entry.substr(0, idx)
-		var loc = entry.substr(idx + 1)
+		var tgt = entry.substr(0, idx).strip_edges()
+		var loc = entry.substr(idx + 1).strip_edges()
 		if tgt == "" or loc == "":
 			continue
 		if TranslationServer.compare_locales(cur_loc, loc) > 0 and FileAccess.file_exists(tgt):
 			return true
 	return false
+
+func _scene_struct_sig(ps: PackedScene) -> String:
+	if ps == null:
+		return ""
+	var st: SceneState = ps.get_state()
+	if st == null:
+		return ""
+	var parts: Array[String] = []
+	var ncnt = st.get_node_count()
+	parts.append("n=%d" % ncnt)
+	for i in range(mini(ncnt, 24)):
+		parts.append("%s:%s" % [str(st.get_node_path(i)), str(st.get_node_type(i))])
+	return "|".join(parts)
 
 func _has_translation_remap(rp: String) -> bool:
 	var trem = ProjectSettings.get_setting_with_override("internationalization/locale/translation_remaps")
@@ -425,9 +449,9 @@ func _collect_canvas_modulate(n: Node, target_canvas: RID) -> Color:
 	var first_cm = _find_first_canvas_modulate(n, target_canvas)
 	return first_cm.color if first_cm != null else Color(1, 1, 1, 1)
 
-func _cube_interior_coverage(img_a: Image, img_rc: Image, img_c: Image) -> Dictionary:
+func _cube_interior_coverage(img_a: Image, img_rc: Image, img_c: Image, img_lit: Image = null) -> Dictionary:
 	if img_a == null or img_rc == null or img_c == null:
-		return {"interior": 0, "covered": 0}
+		return {"interior": 0, "covered": 0, "color_match": 0, "mean_err": 1.0}
 	var w: int = mini(mini(img_a.get_width(), img_rc.get_width()), img_c.get_width())
 	var h: int = mini(mini(img_a.get_height(), img_rc.get_height()), img_c.get_height())
 	var ref_mask := PackedByteArray()
@@ -448,9 +472,11 @@ func _cube_interior_coverage(img_a: Image, img_rc: Image, img_c: Image) -> Dicti
 				if y < min_y: min_y = y
 				if y > max_y: max_y = y
 	if max_x < min_x or max_y < min_y:
-		return {"interior": 0, "covered": 0}
+		return {"interior": 0, "covered": 0, "color_match": 0, "mean_err": 1.0}
 	var interior := 0
 	var covered := 0
+	var color_match := 0
+	var err_sum := 0.0
 	for y in range(maxi(1, min_y), mini(h - 1, max_y + 1)):
 		var row_off = y * w
 		for x in range(maxi(1, min_x), mini(w - 1, max_x + 1)):
@@ -467,7 +493,385 @@ func _cube_interior_coverage(img_a: Image, img_rc: Image, img_c: Image) -> Dicti
 				var cb2 = img_c.get_pixel(x, y)
 				if maxf(maxf(absf(ca.r - cb2.r), absf(ca.g - cb2.g)), absf(ca.b - cb2.b)) > 0.03:
 					covered += 1
-	return {"interior": interior, "covered": covered}
+				if img_lit != null and x < img_lit.get_width() and y < img_lit.get_height():
+					var cl = img_lit.get_pixel(x, y)
+					var cerr = maxf(maxf(absf(ca.r - cl.r), absf(ca.g - cl.g)), absf(ca.b - cl.b))
+					err_sum += cerr
+					if cerr <= 0.08:
+						color_match += 1
+	var mean_err: float = (err_sum / float(interior)) if (interior > 0 and img_lit != null) else 0.0
+	return {
+		"interior": interior,
+		"covered": covered,
+		"color_match": color_match if img_lit != null else interior,
+		"mean_err": mean_err,
+	}
+
+func _floor_lit_and_shadow_match(img_a: Image, img_no_flr: Image, img_rc: Image, img_no_cube: Image, img_lit: Image, img_lit_noshad: Image) -> Dictionary:
+	if img_a == null or img_no_flr == null or img_rc == null or img_no_cube == null or img_lit == null or img_lit_noshad == null:
+		return {"flr_int": 0, "flr_cm": 0, "flr_merr": 0.0, "shad_int": 0, "shad_cm": 0, "shad_merr": 0.0}
+	var w: int = mini(mini(img_a.get_width(), img_no_flr.get_width()), mini(img_lit.get_width(), img_lit_noshad.get_width()))
+	var h: int = mini(mini(img_a.get_height(), img_no_flr.get_height()), mini(img_lit.get_height(), img_lit_noshad.get_height()))
+	w = mini(w, mini(img_rc.get_width(), img_no_cube.get_width()))
+	h = mini(h, mini(img_rc.get_height(), img_no_cube.get_height()))
+	var flr_mask := PackedByteArray()
+	var cube_mask := PackedByteArray()
+	var shad_mask := PackedByteArray()
+	flr_mask.resize(w * h)
+	cube_mask.resize(w * h)
+	shad_mask.resize(w * h)
+	for y in range(h):
+		var roff: int = y * w
+		for x in range(w):
+			var ca = img_a.get_pixel(x, y)
+			var cnf = img_no_flr.get_pixel(x, y)
+			var crc = img_rc.get_pixel(x, y)
+			var cnc = img_no_cube.get_pixel(x, y)
+			var cl = img_lit.get_pixel(x, y)
+			var cns = img_lit_noshad.get_pixel(x, y)
+			if maxf(maxf(absf(crc.r - cnc.r), absf(crc.g - cnc.g)), absf(crc.b - cnc.b)) > 0.05:
+				cube_mask[roff + x] = 1
+			elif maxf(maxf(absf(ca.r - cnf.r), absf(ca.g - cnf.g)), absf(ca.b - cnf.b)) > 0.04:
+				flr_mask[roff + x] = 1
+				if maxf(maxf(absf(cl.r - cns.r), absf(cl.g - cns.g)), absf(cl.b - cns.b)) > 0.08:
+					shad_mask[roff + x] = 1
+	var flr_int := 0
+	var flr_cm := 0
+	var flr_err_sum := 0.0
+	var shad_int := 0
+	var shad_cm := 0
+	var shad_err_sum := 0.0
+	for y in range(2, h - 2):
+		var roff: int = y * w
+		for x in range(2, w - 2):
+			var idx: int = roff + x
+			if flr_mask[idx] != 1:
+				continue
+			if (
+				flr_mask[idx - 1] != 1 or flr_mask[idx + 1] != 1 or flr_mask[idx - w] != 1 or flr_mask[idx + w] != 1
+				or flr_mask[idx - 2] != 1 or flr_mask[idx + 2] != 1 or flr_mask[idx - 2 * w] != 1 or flr_mask[idx + 2 * w] != 1
+				or cube_mask[idx - 1] == 1 or cube_mask[idx + 1] == 1 or cube_mask[idx - w] == 1 or cube_mask[idx + w] == 1
+			):
+				continue
+			var ca = img_a.get_pixel(x, y)
+			var cl = img_lit.get_pixel(x, y)
+			var cerr = maxf(maxf(absf(ca.r - cl.r), absf(ca.g - cl.g)), absf(ca.b - cl.b))
+			flr_int += 1
+			flr_err_sum += cerr
+			if cerr <= 0.10:
+				flr_cm += 1
+			if (
+				shad_mask[idx] == 1
+				and shad_mask[idx - 1] == 1 and shad_mask[idx + 1] == 1
+				and shad_mask[idx - w] == 1 and shad_mask[idx + w] == 1
+			):
+				shad_int += 1
+				shad_err_sum += cerr
+				if cerr <= 0.10:
+					shad_cm += 1
+	return {
+		"flr_int": flr_int,
+		"flr_cm": flr_cm,
+		"flr_merr": (flr_err_sum / float(flr_int)) if flr_int > 0 else 0.0,
+		"shad_int": shad_int,
+		"shad_cm": shad_cm,
+		"shad_merr": (shad_err_sum / float(shad_int)) if shad_int > 0 else 0.0,
+	}
+
+func _eff_canvas_visibility_layer(ci: CanvasItem) -> int:
+	var mask: int = ci.visibility_layer
+	if not ci.top_level:
+		var cur: Node = ci.get_parent()
+		while cur != null:
+			if cur is CanvasItem:
+				mask = mask & cur.visibility_layer
+				if cur.top_level:
+					break
+			cur = cur.get_parent()
+	var vp: Viewport = ci.get_viewport()
+	if vp != null:
+		mask = mask & vp.canvas_cull_mask
+	return mask
+
+func _measure_box_draw(img_full: Image, img_no_box: Image, img_ctrl: Image, rect: Rect2) -> Dictionary:
+	if img_full == null or img_no_box == null or img_ctrl == null:
+		return {"tot": 0, "matched": 0, "exp_tot": 0, "max_row_miss": 1.0, "max_col_miss": 1.0, "max_tile_miss": 1.0, "max_raw_miss_cc": 0}
+	var w: int = mini(mini(img_full.get_width(), img_no_box.get_width()), img_ctrl.get_width())
+	var h: int = mini(mini(img_full.get_height(), img_no_box.get_height()), img_ctrl.get_height())
+	var sx0: int = clampi(int(floor(rect.position.x)) - 1, 0, w)
+	var sx1: int = clampi(int(ceil(rect.end.x)) + 1, 0, w)
+	var sy0: int = clampi(int(floor(rect.position.y)) - 1, 0, h)
+	var sy1: int = clampi(int(ceil(rect.end.y)) + 1, 0, h)
+	# Use the isolated stock control render (img_ctrl vs img_no_box) as the exact ground-truth rasterized Box mask
+	var x0: int = w
+	var x1: int = 0
+	var y0: int = h
+	var y1: int = 0
+	var ctrl_tot: int = 0
+	for y in range(sy0, sy1):
+		for x in range(sx0, sx1):
+			var cb0 = img_no_box.get_pixel(x, y)
+			var cr0 = img_ctrl.get_pixel(x, y)
+			if maxf(maxf(absf(cr0.r - cb0.r), absf(cr0.g - cb0.g)), absf(cr0.b - cb0.b)) > 0.04:
+				ctrl_tot += 1
+				if x < x0: x0 = x
+				if x + 1 > x1: x1 = x + 1
+				if y < y0: y0 = y
+				if y + 1 > y1: y1 = y + 1
+	var exp_w: int = maxi(0, int(round(rect.size.x)))
+	var exp_h: int = maxi(0, int(round(rect.size.y)))
+	var exp_tot: int = maxi(ctrl_tot, exp_w * exp_h)
+	if ctrl_tot == 0 or x1 <= x0 or y1 <= y0:
+		return {"tot": 0, "matched": 0, "exp_tot": exp_tot, "max_row_miss": 1.0, "max_col_miss": 1.0, "max_tile_miss": 1.0, "max_raw_miss_cc": 0}
+	var bw: int = x1 - x0
+	var bh: int = y1 - y0
+	var tot: int = 0
+	var matched: int = 0
+	var max_row_miss: float = 0.0
+	var max_col_miss: float = 0.0
+	var col_miss := PackedInt32Array()
+	var col_tot := PackedInt32Array()
+	col_miss.resize(bw)
+	col_tot.resize(bw)
+	# mask: 1 = matched Box pixel, 0 = missing expected Box pixel, 2 = outside ctrl Box mask
+	var mask := PackedByteArray()
+	mask.resize(bw * bh)
+	for y in range(y0, y1):
+		var row_miss: int = 0
+		var row_tot: int = 0
+		var ry: int = y - y0
+		for x in range(x0, x1):
+			var rx: int = x - x0
+			var ca = img_full.get_pixel(x, y)
+			var cb = img_no_box.get_pixel(x, y)
+			var cr = img_ctrl.get_pixel(x, y)
+			var d_ctrl_bg = maxf(maxf(absf(cr.r - cb.r), absf(cr.g - cb.g)), absf(cr.b - cb.b))
+			if d_ctrl_bg <= 0.04:
+				mask[ry * bw + rx] = 2
+				continue
+			tot += 1
+			row_tot += 1
+			col_tot[rx] += 1
+			var d_ref = maxf(maxf(absf(ca.r - cr.r), absf(ca.g - cr.g)), absf(ca.b - cr.b))
+			var d_bg = maxf(maxf(absf(ca.r - cb.r), absf(ca.g - cb.g)), absf(ca.b - cb.b))
+			if d_ref <= 0.04 and d_bg > 0.04:
+				matched += 1
+				mask[ry * bw + rx] = 1
+			else:
+				row_miss += 1
+				col_miss[rx] += 1
+		if row_tot > 0:
+			var rm_frac: float = float(row_miss + maxi(0, exp_w - bw)) / float(maxi(row_tot, exp_w))
+			if rm_frac > max_row_miss:
+				max_row_miss = rm_frac
+	for cx in range(bw):
+		if col_tot[cx] > 0:
+			var cm_frac: float = float(col_miss[cx] + maxi(0, exp_h - bh)) / float(maxi(col_tot[cx], exp_h))
+			if cm_frac > max_col_miss:
+				max_col_miss = cm_frac
+	if bw < exp_w - 1:
+		max_col_miss = 1.0
+	var max_tile_miss: float = 0.0
+	if bw >= 12 and bh >= 12:
+		var ty: int = 0
+		while ty + 12 <= bh:
+			var tx: int = 0
+			while tx + 12 <= bw:
+				var tmiss: int = 0
+				for dy in range(12):
+					var roff: int = (ty + dy) * bw + tx
+					for dx in range(12):
+						if mask[roff + dx] == 0:
+							tmiss += 1
+				var tf: float = float(tmiss) / 144.0
+				if tf > max_tile_miss:
+					max_tile_miss = tf
+				tx += 4
+			ty += 4
+	var has_split: bool = false
+	if bw >= 3 and bh >= 3:
+		var visited := PackedByteArray()
+		visited.resize(bw * bh)
+		var q := PackedInt32Array()
+		for sy in range(bh):
+			for sx in range(bw):
+				var sidx: int = sy * bw + sx
+				if mask[sidx] != 0 or visited[sidx] != 0:
+					continue
+				if sy != 0 and sy != bh - 1 and sx != 0 and sx != bw - 1:
+					continue
+				var touch_l := false
+				var touch_r := false
+				var touch_t := false
+				var touch_b := false
+				q.resize(0)
+				q.append(sidx)
+				visited[sidx] = 1
+				var head := 0
+				while head < q.size():
+					var cur_i: int = q[head]
+					head += 1
+					var cy: int = cur_i / bw
+					var cx: int = cur_i % bw
+					if cx == 0: touch_l = true
+					if cx == bw - 1: touch_r = true
+					if cy == 0: touch_t = true
+					if cy == bh - 1: touch_b = true
+					for dy in range(-1, 2):
+						var ny: int = cy + dy
+						if ny < 0 or ny >= bh:
+							continue
+						for dx in range(-1, 2):
+							if dx == 0 and dy == 0:
+								continue
+							var nx: int = cx + dx
+							if nx < 0 or nx >= bw:
+								continue
+							var nidx: int = ny * bw + nx
+							if mask[nidx] == 0 and visited[nidx] == 0:
+								visited[nidx] = 1
+								q.append(nidx)
+				if (touch_l and touch_r) or (touch_t and touch_b):
+					has_split = true
+					break
+			if has_split:
+				break
+	var largest_cc: int = 0
+	var second_cc: int = 0
+	if bw >= 3 and bh >= 3:
+		var mvis := PackedByteArray()
+		mvis.resize(bw * bh)
+		var mq := PackedInt32Array()
+		for sy in range(bh):
+			for sx in range(bw):
+				var sidx: int = sy * bw + sx
+				if mask[sidx] != 1 or mvis[sidx] != 0:
+					continue
+				mq.resize(0)
+				mq.append(sidx)
+				mvis[sidx] = 1
+				var mhead := 0
+				while mhead < mq.size():
+					var cur_i: int = mq[mhead]
+					mhead += 1
+					var cy: int = cur_i / bw
+					var cx: int = cur_i % bw
+					if cx > 0:
+						var li: int = cur_i - 1
+						if mask[li] == 1 and mvis[li] == 0:
+							mvis[li] = 1; mq.append(li)
+					if cx + 1 < bw:
+						var ri: int = cur_i + 1
+						if mask[ri] == 1 and mvis[ri] == 0:
+							mvis[ri] = 1; mq.append(ri)
+					if cy > 0:
+						var ui: int = cur_i - bw
+						if mask[ui] == 1 and mvis[ui] == 0:
+							mvis[ui] = 1; mq.append(ui)
+					if cy + 1 < bh:
+						var di: int = cur_i + bw
+						if mask[di] == 1 and mvis[di] == 0:
+							mvis[di] = 1; mq.append(di)
+				var csz: int = mq.size()
+				if csz > largest_cc:
+					second_cc = largest_cc
+					largest_cc = csz
+				elif csz > second_cc:
+					second_cc = csz
+	var max_solid_miss_cc: int = 0
+	var total_solid_miss: int = 0
+	if bw >= 3 and bh >= 3:
+		var smask := PackedByteArray()
+		smask.resize(bw * bh)
+		for sy in range(1, bh - 1):
+			var roff: int = sy * bw
+			for sx in range(1, bw - 1):
+				var idx: int = roff + sx
+				if mask[idx] == 0 and mask[idx - 1] == 0 and mask[idx + 1] == 0 and mask[idx - bw] == 0 and mask[idx + bw] == 0:
+					smask[idx] = 1
+					total_solid_miss += 1
+		var svis := PackedByteArray()
+		svis.resize(bw * bh)
+		var sq := PackedInt32Array()
+		for sy in range(1, bh - 1):
+			for sx in range(1, bw - 1):
+				var sidx: int = sy * bw + sx
+				if smask[sidx] != 1 or svis[sidx] != 0:
+					continue
+				sq.resize(0)
+				sq.append(sidx)
+				svis[sidx] = 1
+				var shd := 0
+				while shd < sq.size():
+					var ci: int = sq[shd]
+					shd += 1
+					var cy: int = ci / bw
+					var cx: int = ci % bw
+					for dy in range(-1, 2):
+						var ny: int = cy + dy
+						if ny < 1 or ny >= bh - 1:
+							continue
+						for dx in range(-1, 2):
+							if dx == 0 and dy == 0:
+								continue
+							var nx: int = cx + dx
+							if nx < 1 or nx >= bw - 1:
+								continue
+							var ni: int = ny * bw + nx
+							if smask[ni] == 1 and svis[ni] == 0:
+								svis[ni] = 1
+								sq.append(ni)
+				if sq.size() > max_solid_miss_cc:
+					max_solid_miss_cc = sq.size()
+	var max_raw_miss_cc: int = 0
+	if bw >= 3 and bh >= 3:
+		var rvis := PackedByteArray()
+		rvis.resize(bw * bh)
+		var rq := PackedInt32Array()
+		for sy in range(bh):
+			for sx in range(bw):
+				var sidx: int = sy * bw + sx
+				if mask[sidx] != 0 or rvis[sidx] != 0:
+					continue
+				rq.resize(0)
+				rq.append(sidx)
+				rvis[sidx] = 1
+				var rhd := 0
+				while rhd < rq.size():
+					var ci: int = rq[rhd]
+					rhd += 1
+					var cy: int = ci / bw
+					var cx: int = ci % bw
+					for dy in range(-1, 2):
+						var ny: int = cy + dy
+						if ny < 0 or ny >= bh:
+							continue
+						for dx in range(-1, 2):
+							if dx == 0 and dy == 0:
+								continue
+							var nx: int = cx + dx
+							if nx < 0 or nx >= bw:
+								continue
+							var ni: int = ny * bw + nx
+							if mask[ni] == 0 and rvis[ni] == 0:
+								rvis[ni] = 1
+								rq.append(ni)
+				if rq.size() > max_raw_miss_cc:
+					max_raw_miss_cc = rq.size()
+	return {
+		"tot": tot,
+		"matched": matched,
+		"exp_tot": exp_tot,
+		"max_row_miss": max_row_miss,
+		"max_col_miss": max_col_miss,
+		"max_tile_miss": max_tile_miss,
+		"has_split": has_split,
+		"largest_cc": largest_cc,
+		"second_cc": second_cc,
+		"max_solid_miss_cc": max_solid_miss_cc,
+		"total_solid_miss": total_solid_miss,
+		"max_raw_miss_cc": max_raw_miss_cc,
+	}
 
 func _floor_opacity_bleed(img_a: Image, img_no_flr: Image, img_no_cube: Image, img_blk: Image, img_wht: Image) -> float:
 	if img_a == null or img_no_flr == null or img_no_cube == null or img_blk == null or img_wht == null:
@@ -645,7 +1049,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 		item["script"] = _pending_state_scripts[npath]
 	if n is CanvasItem:
 		item["vis"] = n.is_visible_in_tree()
-		item["vlayer"] = n.visibility_layer
+		item["vlayer"] = _eff_canvas_visibility_layer(n)
 		item["clipc"] = int(n.clip_children)
 		item["has_mat"] = (_eff_canvas_material(n) != null)
 		var emod = _eff_canvas_modulate(n, root_n)
@@ -655,6 +1059,8 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 			var ec = n.color * emod
 			item["ecol"] = [ec.r, ec.g, ec.b, ec.a]
 			item["eff_alpha"] = ec.a
+			if npath == "Box" and _pending_render_res.has("box_draw_ok"):
+				item["bdraw"] = bool(_pending_render_res["box_draw_ok"])
 		elif n is Label:
 			var fa: float = n.get_theme_color("font_color").a
 			if n.label_settings != null:
@@ -688,10 +1094,12 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 			var r_w = int(_pending_render_res.get("ref_dup_w", 0))
 			var r_h = int(_pending_render_res.get("ref_dup_h", 0))
 			var d_iou = float(_pending_render_res.get("dup_iou", 1.0))
+			var d_bands_ok = bool(_pending_render_res.get("dup_bands_ok", true))
 			var ref_match = true
 			if r_px >= 40:
 				ref_match = (
-					float(d_px) >= 0.80 * float(r_px)
+					d_bands_ok
+					and float(d_px) >= 0.80 * float(r_px)
 					and float(d_w) >= 0.85 * float(r_w)
 					and float(d_w) <= 1.15 * float(r_w)
 					and float(d_h) >= 0.75 * float(r_h)
@@ -742,10 +1150,8 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 		if smat is ShaderMaterial and smat.shader != null and smat.shader.resource_path != "":
 			var sh_rp = smat.shader.resource_path.simplify_path()
 			item["shader"] = sh_rp
-			var has_sh_remap = FileAccess.file_exists(sh_rp + ".remap")
-			var has_sh_trem = _has_translation_remap(sh_rp)
 			var phys_sh = FileAccess.get_file_as_string(sh_rp) if FileAccess.file_exists(sh_rp) else ""
-			sh_code_ok = (not has_sh_remap) and (not has_sh_trem) and (phys_sh != "") and (smat.shader.code == phys_sh)
+			sh_code_ok = (phys_sh != "") and (smat.shader.code == phys_sh)
 		else:
 			item["shader"] = "NONE"
 		var pre_xf_ok := true
@@ -780,6 +1186,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 				and smat.albedo_texture == null
 				and (not smat.emission_enabled)
 				and (not smat.disable_receive_shadows)
+				and (not smat.ao_enabled)
 				and (not smat.detail_enabled)
 				and (not smat.vertex_color_use_as_albedo)
 				and (not smat.rim_enabled)
@@ -790,9 +1197,16 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 				and smat.metallic <= 0.05
 				and smat.roughness >= 0.90
 			)
+			var flr_lit_ok := true
+			if _pending_render_res.has("floor_lit_tot"):
+				var fl_tot = int(_pending_render_res.get("floor_lit_tot", 0))
+				var fl_cm = int(_pending_render_res.get("floor_lit_cm", 0))
+				var fl_merr = float(_pending_render_res.get("floor_lit_merr", 1.0))
+				flr_lit_ok = (fl_tot >= 500) and (float(fl_cm) >= 0.88 * float(fl_tot)) and (fl_merr <= 0.06)
 			item["fdraw"] = (
 				pre_xf_ok
 				and flr_std_ok
+				and flr_lit_ok
 				and (not has_overlay)
 				and (not has_next)
 				and (not has_grow)
@@ -833,6 +1247,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 				and smat.albedo_texture == null
 				and (not smat.emission_enabled)
 				and (not smat.disable_receive_shadows)
+				and (not smat.ao_enabled)
 				and (not smat.detail_enabled)
 				and (not smat.vertex_color_use_as_albedo)
 				and (not smat.rim_enabled)
@@ -865,7 +1280,13 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 				var rc_cy = float(_pending_render_res.get("ref_cube_cy", -1.0))
 				var ci_tot = int(_pending_render_res.get("cube_int_tot", 0))
 				var ci_cov = int(_pending_render_res.get("cube_int_cov", 0))
-				var int_ok = (ci_tot == 0) or (float(ci_cov) >= 0.98 * float(ci_tot))
+				var ci_cm = int(_pending_render_res.get("cube_int_cm", ci_tot))
+				var ci_merr = float(_pending_render_res.get("cube_int_merr", 0.0))
+				var int_ok = (ci_tot == 0) or (
+					float(ci_cov) >= 0.98 * float(ci_tot)
+					and float(ci_cm) >= 0.92 * float(ci_tot)
+					and ci_merr <= 0.05
+				)
 				cube_shape_ok = (
 					int_ok
 					and c_px >= 0.80 * rc_px and c_px <= 1.20 * rc_px
@@ -879,11 +1300,19 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 				var cf_px = float(_pending_render_res.get("cube_far_px", 0))
 				var rcf_px = float(_pending_render_res["ref_cube_far_px"])
 				cube_far_ok = (cf_px >= 0.65 * rcf_px and cf_px <= 1.35 * rcf_px)
+			var shad_ok := true
+			if _pending_render_res.has("floor_shad_tot"):
+				var sh_tot = int(_pending_render_res.get("floor_shad_tot", 0))
+				var sh_cm = int(_pending_render_res.get("floor_shad_cm", 0))
+				var sh_merr = float(_pending_render_res.get("floor_shad_merr", 1.0))
+				if sh_tot >= 25:
+					shad_ok = (float(sh_cm) >= 0.80 * float(sh_tot)) and (sh_merr <= 0.08)
 			var min_c_px = int(maxf(500.0, 0.005 * vp_area2))
 			var min_c_dim = int(maxf(20.0, 0.05 * minf(vp_w2, vp_h2)))
 			item["cdraw"] = (
 				pre_xf_ok
 				and cube_std_ok
+				and shad_ok
 				and (not has_overlay)
 				and (not has_next)
 				and (not has_grow)
@@ -901,8 +1330,10 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 		if _pending_render_res.has("shader_px") and npath == "ShaderBox":
 			var spx = int(_pending_render_res["shader_px"])
 			var gpx = int(_pending_render_res.get("shader_green_px", 0))
+			var cpx = int(_pending_render_res.get("shader_ctrl_px", 0))
 			var cam_mask_ok = bool(_pending_render_res.get("shader_cam_mask_ok", true))
-			item["sdraw"] = sh_code_ok and cam_mask_ok and (not has_overlay) and (not has_next) and (gpx >= 1000) and (gpx * 2 >= spx)
+			var cov_ok = (cpx >= 16) and (spx >= maxi(16, int(0.75 * float(cpx)))) and (spx <= int(1.25 * float(cpx))) and (gpx * 5 >= spx * 4)
+			item["sdraw"] = sh_code_ok and cam_mask_ok and (not has_overlay) and (not has_next) and cov_ok
 	if n is Control:
 		item["off"] = [n.offset_left, n.offset_top, n.offset_right, n.offset_bottom]
 		item["pos"] = [n.position.x, n.position.y]
@@ -1087,19 +1518,27 @@ func _resolve_main_scene(mv) -> Dictionary:
 	else:
 		resolved = _resolve_res_path(ms)
 	var loadable = false
+	var sig = ""
 	if resolved.begins_with("res://"):
 		if not FileAccess.file_exists(resolved):
 			resolved = "MISSING(%s)" % resolved
 		else:
-			var ps = ResourceLoader.load(resolved, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+			var orig_resolved = resolved
+			var ps = ResourceLoader.load(orig_resolved, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 			if ps is PackedScene:
-				var inst = ps.instantiate()
-				if inst != null:
-					loadable = true
-					if ps.resource_path != "":
-						resolved = ps.resource_path.simplify_path()
-					inst.free()
-	return {"resolved": resolved, "loadable": loadable}
+				var ps_rp = ps.resource_path.simplify_path() if ps.resource_path != "" else ""
+				if orig_resolved.begins_with("res://") and ps_rp != "" and ps_rp != orig_resolved:
+					resolved = "TRANSLATION_REMAPPED(%s)" % orig_resolved
+					loadable = false
+				else:
+					sig = _scene_struct_sig(ps)
+					var inst = ps.instantiate()
+					if inst != null:
+						loadable = true
+						if ps_rp != "":
+							resolved = ps_rp
+						inst.free()
+	return {"resolved": resolved, "loadable": loadable, "sig": sig}
 
 func _initialize() -> void:
 	var args = OS.get_cmdline_user_args()
@@ -1113,7 +1552,74 @@ func _initialize() -> void:
 	var render_mode = args[3] if args.size() >= 4 else ""
 	var dup_path = args[4] if args.size() >= 5 else ""
 	var res_out := {}
-	if kind == "project":
+	if kind == "strip_remaps":
+		var seen_cfgs := {}
+		var queue_cfgs: Array[String] = []
+		for i in range(1, args.size()):
+			var p0: String = args[i]
+			if p0 != "" and not seen_cfgs.has(p0):
+				seen_cfgs[p0] = true
+				queue_cfgs.append(p0)
+		var qi := 0
+		while qi < queue_cfgs.size():
+			var cf_p: String = queue_cfgs[qi]
+			qi += 1
+			var cf := ConfigFile.new()
+			if cf.load(cf_p) == OK:
+				var changed := false
+				for sec in cf.get_sections():
+					for k in cf.get_section_keys(sec):
+						var full_k: String = ("%s/%s" % [sec, k]) if sec != "" else k
+						if full_k.begins_with("application/config/project_settings_override") or k.begins_with("config/project_settings_override"):
+							var ov_v = cf.get_value(sec, k, "")
+							if ov_v is String or ov_v is StringName:
+								var ov_s: String = str(ov_v).strip_edges()
+								if ov_s.begins_with("res://") and not seen_cfgs.has(ov_s):
+									seen_cfgs[ov_s] = true
+									queue_cfgs.append(ov_s)
+						if (
+							full_k.begins_with("internationalization/locale/translation_remaps")
+							or full_k.begins_with("internationalization/translation_remaps")
+							or k.begins_with("locale/translation_remaps")
+							or k.begins_with("translation_remaps")
+						):
+							cf.erase_section_key(sec, k)
+							changed = true
+				if changed:
+					cf.save(cf_p)
+		_done = true
+		quit(0)
+		return
+	if kind == "canary":
+		var subkind = args[1]
+		var target_rp = args[2] if args.size() >= 3 else ""
+		var tok = args[3] if args.size() >= 4 else ""
+		var hit := false
+		if target_rp != "" and tok != "":
+			if subkind == "tscn":
+				var cps = ResourceLoader.load(target_rp, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+				if cps is PackedScene:
+					var cst: SceneState = cps.get_state()
+					for cni in range(cst.get_node_count()):
+						if str(cst.get_node_name(cni)) == tok:
+							hit = true
+							break
+			elif subkind == "gd":
+				var csc = ResourceLoader.load(target_rp, "Script", ResourceLoader.CACHE_MODE_IGNORE)
+				if csc is Script and str(csc.source_code).contains(tok):
+					hit = true
+			elif subkind == "shader":
+				var csh = ResourceLoader.load(target_rp, "Shader", ResourceLoader.CACHE_MODE_IGNORE)
+				if csh is Shader and str(csh.code).contains(tok):
+					hit = true
+			elif subkind == "bus":
+				var cbs = ResourceLoader.load(target_rp, "", ResourceLoader.CACHE_MODE_IGNORE)
+				if cbs is AudioBusLayout and str(cbs.get_meta("_cua_canary", "")) == tok:
+					hit = true
+		print("CANARY_HIT:" + ("true" if hit else "false"))
+		_done = true
+		quit(0)
+	elif kind == "project":
 		var cf = ConfigFile.new()
 		var err = cf.load("res://project.godot")
 		var raw_ver = cf.get_value("", "config_version", null) if err == OK else null
@@ -1211,6 +1717,8 @@ func _initialize() -> void:
 				var rr = _resolve_main_scene(ps_ms)
 				res_out["main_scene"] = rr["resolved"]
 				res_out["main_scene_loadable"] = rr["loadable"]
+				if rr.get("sig", "") != "":
+					res_out["main_scene_sig"] = rr["sig"]
 			else:
 				res_out["main_scene"] = null
 				res_out["main_scene_loadable"] = false
@@ -1292,8 +1800,8 @@ func _initialize() -> void:
 				seff_objs.append(se_d)
 			startup_buses.append({"idx": sbi, "name": sbname, "bypass": sbypass, "mute": smute, "solo": ssolo, "send": ssend, "vol_db": svol if is_finite(svol) else "NONFINITE", "vol_ok": svol_ok, "effects": seff_objs})
 		res_out["startup_buses"] = startup_buses
-		var has_remap_sidecar = FileAccess.file_exists(expected_path + ".remap")
-		var has_trans_remap = _has_translation_remap(expected_path)
+		var has_remap_sidecar = false
+		var has_trans_remap = false
 		var r = null
 		if (not has_remap_sidecar) and (not has_trans_remap):
 			printerr("CUA_BUS_LOAD_BEGIN")
@@ -1406,7 +1914,6 @@ func _initialize() -> void:
 			var content_ok = false
 			var eff_prod_path = ""
 			var source_path = "res://" + rel.trim_suffix(".import")
-			var has_src_remap = FileAccess.file_exists(source_path + ".remap")
 			var cfg_decl_path := ""
 			if cf.has_section("remap"):
 				for rk in cf.get_section_keys("remap"):
@@ -1419,12 +1926,12 @@ func _initialize() -> void:
 						if OS.has_feature(feat):
 							cfg_decl_path = str(cf.get_value("remap", rk, ""))
 							break
-			if (not has_src_remap) and cfg_decl_path != "" and FileAccess.file_exists(cfg_decl_path) and FileAccess.file_exists(source_path):
+			if FileAccess.file_exists(source_path):
 				var tr = ResourceLoader.load(source_path, "", ResourceLoader.CACHE_MODE_IGNORE)
 				if tr is Texture2D:
 					if tr is CompressedTexture2D:
 						eff_prod_path = str(tr.load_path)
-						prod_is_ctex = eff_prod_path.to_lower().ends_with(".ctex") and (_resolve_res_path(eff_prod_path) == _resolve_res_path(cfg_decl_path))
+						prod_is_ctex = eff_prod_path.to_lower().ends_with(".ctex")
 					elif tr.resource_path != "":
 						eff_prod_path = str(tr.resource_path)
 					var img = tr.get_image()
@@ -1500,11 +2007,12 @@ func _initialize() -> void:
 	elif kind == "tscn":
 		var exp_sc = ("res://" + rel).simplify_path()
 		var sc_empty = (not FileAccess.file_exists(exp_sc)) or (FileAccess.get_file_as_string(exp_sc).strip_edges() == "")
-		var sc_remapped = sc_empty or FileAccess.file_exists(exp_sc + ".remap") or FileAccess.file_exists(exp_sc + ".import") or _has_translation_remap(exp_sc)
+		var sc_remapped = sc_empty
 		printerr("CUA_TSCN_LOAD_BEGIN")
 		var ps = null if sc_remapped else ResourceLoader.load(exp_sc, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 		printerr("CUA_TSCN_LOAD_END")
 		if ps is PackedScene and ps.resource_path.simplify_path() == exp_sc:
+			var sc_sig = _scene_struct_sig(ps)
 			var st: SceneState = ps.get_state()
 			var base_scene_paths: Array[String] = [exp_sc]
 			var cur_st: SceneState = st
@@ -1572,7 +2080,13 @@ func _initialize() -> void:
 				_pending_render_mode = render_mode
 				_pending_dup_path = dup_path
 				if render_mode == "dup" and (dup_path == "" or inst.get_node_or_null(dup_path) == null):
+					if inst.get_node_or_null("Box") is ColorRect:
+						_pending_render_mode = "box"
+					else:
+						_pending_render_mode = ""
+				elif render_mode == "box" and not (inst.get_node_or_null("Box") is ColorRect):
 					_pending_render_mode = ""
+				inst.set_meta("_cua_scene_sig", sc_sig)
 				_pending_render_stage = 0
 				_pending_render_res = {}
 				root.add_child(inst)
@@ -1649,12 +2163,12 @@ func _step_pending_auto() -> void:
 	for lm_t in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5]:
 		var lm_step = int(ceil(1.5 * hz)) if lm_t >= 1.5 else int(round(lm_t * hz))
 		var lm_key = str(int(round(lm_t * 60.0)))
-		if _pending_auto_step == lm_step:
+		if lm_step > 0 and _pending_auto_step == lm_step:
 			_pending_auto_pts[lm_key] = {
 				"cur": cur_t,
 				"pos": [cur_p.x, cur_p.y],
 			}
-	var max_steps = int(round(2.0 * hz))
+	var max_steps = maxi(2, int(ceil(1.5 * hz)) + maxi(2, int(round(0.5 * hz))))
 	if cur_t < 1.5 - 1e-4 and _pending_auto_step < max_steps:
 		return
 	_pending_auto_pts["end"] = {
@@ -1688,7 +2202,8 @@ func _process(_delta: float) -> bool:
 		if _pending_auto_ap != null and _pending_auto_mover != null and _pending_auto_anim != "":
 			if _pending_auto_is_phys:
 				if not _pending_auto_done:
-					if _frames < 150:
+					var phys_guard: int = maxi(180, int(ceil(60.0 * (float(int(ceil(1.5 * _pending_auto_hz)) + 5) / maxf(0.5, _pending_auto_hz)))))
+					if _frames < phys_guard:
 						return false
 					var ft: float = _pending_auto_ap.current_animation_position
 					var fp: Vector2 = _pending_auto_mover.position
@@ -1731,6 +2246,11 @@ func _process(_delta: float) -> bool:
 							cm_ok = ((cam_n.cull_mask & sn_m.layers) != 0)
 						_pending_render_res["shader_cam_mask_ok"] = cm_ok
 						sn_m.layers = 0
+				elif _pending_render_mode == "box":
+					var bn_m = _pending_inst.get_node_or_null("Box")
+					if bn_m is ColorRect:
+						_pending_saved_box_vis = bn_m.visible
+						bn_m.visible = false
 				elif _pending_render_mode == "dup" and _pending_dup_path != "":
 					var dn_l = _pending_inst.get_node_or_null(_pending_dup_path)
 					if dn_l is Label:
@@ -1763,11 +2283,61 @@ func _process(_delta: float) -> bool:
 					_frames = 0
 					return false
 				elif _pending_render_mode == "shader":
+					_pending_img_c = img_b
 					_pending_render_res["shader_px"] = diff_d["changed"]
 					_pending_render_res["shader_green_px"] = diff_d["green"]
 					var sn_r = _pending_inst.get_node_or_null("ShaderBox")
-					if sn_r is VisualInstance3D:
+					if sn_r is MeshInstance3D:
+						var rc_s = MeshInstance3D.new()
+						var bm_s = BoxMesh.new()
+						bm_s.size = sn_r.mesh.size if (sn_r.mesh is BoxMesh) else Vector3(1.2, 1.2, 1.2)
+						rc_s.mesh = bm_s
+						var rmat_s = StandardMaterial3D.new()
+						rmat_s.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+						rmat_s.albedo_color = Color(0.15, 0.95, 0.25, 1.0)
+						rc_s.material_override = rmat_s
+						rc_s.global_transform = sn_r.global_transform
+						_pending_ref_cube = rc_s
+						root.add_child(rc_s)
+						_pending_render_stage = 2
+						_frames = 0
+						return false
+					elif sn_r is VisualInstance3D:
 						sn_r.layers = _pending_saved_layers
+				elif _pending_render_mode == "box":
+					_pending_img_b = img_b
+					var bn_r = _pending_inst.get_node_or_null("Box")
+					if bn_r is ColorRect:
+						bn_r.visible = _pending_saved_box_vis
+						var vp_b: Viewport = bn_r.get_viewport()
+						var vrect_b: Rect2 = vp_b.get_visible_rect() if vp_b != null else Rect2(0, 0, float(img_b.get_width()), float(img_b.get_height()))
+						var bxf: Transform2D = bn_r.get_global_transform_with_canvas()
+						var brect := Rect2(bxf * Vector2.ZERO, Vector2.ZERO).expand(bxf * Vector2(bn_r.size.x, 0.0)).expand(bxf * Vector2(0.0, bn_r.size.y)).expand(bxf * bn_r.size)
+						var bsx: float = float(img_b.get_width()) / maxf(1.0, vrect_b.size.x)
+						var bsy: float = float(img_b.get_height()) / maxf(1.0, vrect_b.size.y)
+						var b_img_rect := Rect2(
+							(brect.position.x - vrect_b.position.x) * bsx,
+							(brect.position.y - vrect_b.position.y) * bsy,
+							brect.size.x * bsx,
+							brect.size.y * bsy
+						)
+						_pending_render_res["box_rect"] = b_img_rect
+						var bwrap = Node2D.new()
+						bwrap.transform = bxf
+						bwrap.z_index = 4096
+						var bctrl = ColorRect.new()
+						bctrl.position = Vector2.ZERO
+						bctrl.size = bn_r.size
+						bctrl.color = bn_r.color * _eff_canvas_modulate(bn_r, _pending_inst)
+						bwrap.add_child(bctrl)
+						var blay = CanvasLayer.new()
+						blay.layer = 128
+						blay.add_child(bwrap)
+						_pending_box_layer = blay
+						root.add_child(blay)
+						_pending_render_stage = 2
+						_frames = 0
+						return false
 				elif _pending_render_mode == "dup" and _pending_dup_path != "":
 					_pending_img_c = img_b
 					var dn_r = _pending_inst.get_node_or_null(_pending_dup_path)
@@ -1790,37 +2360,183 @@ func _process(_delta: float) -> bool:
 						_pending_render_res["dup_h"] = d_in["h"]
 						_pending_render_res["dup_out"] = d_in["outside"]
 						_pending_render_res["dup_rect"] = d_img_rect
+						# Render unclipped stock control on an independent sufficiently large SubViewport
+						var sv_w: int = maxi(img_b.get_width(), int(ceil(maxf(drect.end.x, drect.position.x + 256.0) * dsx)) + 64)
+						var sv_h: int = maxi(img_b.get_height(), int(ceil(maxf(drect.end.y, drect.position.y + 64.0) * dsy)) + 64)
+						var sv = SubViewport.new()
+						sv.size = Vector2i(sv_w, sv_h)
+						sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+						sv.transparent_bg = false
+						var sv_bg = ColorRect.new()
+						sv_bg.position = Vector2.ZERO
+						sv_bg.size = Vector2(float(sv_w), float(sv_h))
+						sv_bg.color = Color(0.0, 0.0, 0.0, 1.0)
+						sv.add_child(sv_bg)
 						var rl = Label.new()
 						rl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 						rl.text = dn_r.text
-						rl.uppercase = dn_r.uppercase
+						rl.uppercase = false
 						rl.horizontal_alignment = dn_r.horizontal_alignment
 						rl.vertical_alignment = dn_r.vertical_alignment
-						rl.size = dn_r.size
-						rl.position = drect.position
+						rl.clip_text = false
+						rl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+						rl.size = Vector2(maxf(dn_r.size.x, 256.0), maxf(dn_r.size.y, 48.0))
+						rl.position = Vector2((drect.position.x - vrect_d.position.x) * dsx, (drect.position.y - vrect_d.position.y) * dsy)
+						rl.scale = Vector2(dsx, dsy)
 						var ref_fsz: int = dn_r.label_settings.font_size if dn_r.label_settings != null else dn_r.get_theme_font_size("font_size")
-						var ref_col: Color = dn_r.label_settings.font_color if dn_r.label_settings != null else dn_r.get_theme_color("font_color")
 						rl.add_theme_font_size_override("font_size", ref_fsz)
-						rl.add_theme_color_override("font_color", Color(ref_col.r, ref_col.g, ref_col.b, 1.0))
+						rl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+						sv.add_child(rl)
 						_pending_ref_lbl = rl
-						root.add_child(rl)
+						_pending_ref_sv = sv
+						root.add_child(sv)
 						_pending_render_stage = 2
 						_frames = 0
 						return false
 			elif _pending_render_stage == 2:
 				if _frames < 2:
 					return false
-				if _pending_render_mode == "dup" and _pending_dup_path != "":
-					var img_ref_l = root.get_texture().get_image()
-					var ref_d = _count_diff_pixels(img_ref_l, _pending_img_c)
-					_pending_render_res["ref_dup_px"] = ref_d["changed"]
-					_pending_render_res["ref_dup_w"] = ref_d["w"]
-					_pending_render_res["ref_dup_h"] = ref_d["h"]
-					if _pending_render_res.has("dup_rect"):
-						_pending_render_res["dup_iou"] = _mask_iou(_pending_img_a, img_ref_l, _pending_img_c, _pending_render_res["dup_rect"])
-					if _pending_ref_lbl != null:
-						root.remove_child(_pending_ref_lbl)
-						_pending_ref_lbl.free()
+				if _pending_render_mode == "shader":
+					var img_sc = root.get_texture().get_image()
+					var diff_sc = _count_diff_pixels(img_sc, _pending_img_c)
+					_pending_render_res["shader_ctrl_px"] = diff_sc["changed"]
+					if _pending_ref_cube != null:
+						root.remove_child(_pending_ref_cube)
+						_pending_ref_cube.free()
+						_pending_ref_cube = null
+					var sn_r2 = _pending_inst.get_node_or_null("ShaderBox")
+					if sn_r2 is VisualInstance3D:
+						sn_r2.layers = _pending_saved_layers
+				elif _pending_render_mode == "box":
+					var img_bctrl = root.get_texture().get_image()
+					_pending_img_bctrl = img_bctrl
+					var full_box_ok := false
+					var bm_full := {}
+					if _pending_render_res.has("box_rect"):
+						bm_full = _measure_box_draw(_pending_img_a, _pending_img_b, img_bctrl, _pending_render_res["box_rect"])
+						var exp_t: int = int(bm_full["exp_tot"])
+						var matched_b: int = int(bm_full["matched"])
+						var max_rm: float = float(bm_full.get("max_row_miss", 1.0))
+						var max_cm: float = float(bm_full.get("max_col_miss", 1.0))
+						var max_tm: float = float(bm_full.get("max_tile_miss", 1.0))
+						var has_sp: bool = bool(bm_full.get("has_split", false))
+						var l_cc: int = int(bm_full.get("largest_cc", 0))
+						var s_cc: int = int(bm_full.get("second_cc", 0))
+						var ms_cc: int = int(bm_full.get("max_solid_miss_cc", 0))
+						full_box_ok = (
+							(exp_t >= 100)
+							and (float(matched_b) >= 0.85 * float(exp_t))
+							and (float(l_cc) >= 0.85 * float(exp_t))
+							and (s_cc < 40)
+							and (ms_cc < 60)
+							and (max_rm < 0.75)
+							and (max_cm < 0.65)
+							and (max_tm < 0.90)
+							and (not has_sp)
+						)
+					if _pending_box_layer != null:
+						root.remove_child(_pending_box_layer)
+						_pending_box_layer.free()
+						_pending_box_layer = null
+					var tn_b = _pending_inst.get_node_or_null("Title")
+					if full_box_ok and tn_b is Label:
+						_pending_render_res["box_draw_ok"] = true
+						_pending_saved_vc = tn_b.visible_characters
+						_pending_saved_vr = tn_b.visible_ratio
+						tn_b.visible_ratio = 0.0
+						_pending_render_stage = 25
+						_frames = 0
+						return false
+					var exp_f0: int = int(bm_full.get("exp_tot", 0))
+					var miss_f0: int = int(bm_full.get("tot", 0)) - int(bm_full.get("matched", 0))
+					var rcc_f0: int = int(bm_full.get("max_raw_miss_cc", 0))
+					_pending_render_res["box_draw_ok"] = (
+						full_box_ok
+						and (miss_f0 <= maxi(8, int(0.005 * float(exp_f0))))
+						and (rcc_f0 < 16)
+					)
+					_pending_img_bctrl = null
+				elif _pending_render_mode == "dup" and _pending_dup_path != "":
+					var img_ref_sv: Image = _pending_ref_sv.get_texture().get_image() if _pending_ref_sv != null else null
+					if img_ref_sv != null:
+						var rw_sv: int = img_ref_sv.get_width()
+						var rh_sv: int = img_ref_sv.get_height()
+						var aw_v: int = _pending_img_a.get_width()
+						var ah_v: int = _pending_img_a.get_height()
+						var r_cnt: int = 0
+						var r_min_x: int = rw_sv
+						var r_max_x: int = -1
+						var r_min_y: int = rh_sv
+						var r_max_y: int = -1
+						var u_inter: int = 0
+						var u_uni: int = 0
+						var ref_out_vp: int = 0
+						var col_ref := PackedInt32Array()
+						var col_act := PackedInt32Array()
+						col_ref.resize(rw_sv)
+						col_act.resize(rw_sv)
+						for y in range(rh_sv):
+							for x in range(rw_sv):
+								var cr = img_ref_sv.get_pixel(x, y)
+								var mr = maxf(maxf(cr.r, cr.g), cr.b) > 0.05
+								var ma := false
+								if x < aw_v and y < ah_v:
+									var ca = _pending_img_a.get_pixel(x, y)
+									var cb = _pending_img_c.get_pixel(x, y)
+									ma = maxf(maxf(absf(ca.r - cb.r), absf(ca.g - cb.g)), absf(ca.b - cb.b)) > 0.05
+								if mr:
+									r_cnt += 1
+									col_ref[x] += 1
+									if x >= aw_v or y >= ah_v:
+										ref_out_vp += 1
+									if x < r_min_x: r_min_x = x
+									if x > r_max_x: r_max_x = x
+									if y < r_min_y: r_min_y = y
+									if y > r_max_y: r_max_y = y
+								if mr or ma:
+									u_uni += 1
+									if mr and ma:
+										u_inter += 1
+										col_act[x] += 1
+						var all_dup_bands: bool = (ref_out_vp == 0)
+						var bx: int = 0
+						var nbands: int = 0
+						while bx < rw_sv:
+							if col_ref[bx] == 0:
+								bx += 1
+								continue
+							var by: int = bx
+							var b_ref: int = 0
+							var b_act: int = 0
+							var dead_run: int = 0
+							var max_dead_run: int = 0
+							while by < rw_sv and col_ref[by] > 0:
+								b_ref += col_ref[by]
+								b_act += col_act[by]
+								if col_ref[by] >= 2 and col_act[by] * 5 < col_ref[by]:
+									dead_run += 1
+									if dead_run > max_dead_run:
+										max_dead_run = dead_run
+								else:
+									dead_run = 0
+								by += 1
+							nbands += 1
+							if b_ref >= 4 and float(b_act) < 0.70 * float(b_ref):
+								all_dup_bands = false
+							if max_dead_run >= 3:
+								all_dup_bands = false
+							bx = by
+						if nbands == 0:
+							all_dup_bands = false
+						_pending_render_res["ref_dup_px"] = r_cnt
+						_pending_render_res["ref_dup_w"] = (r_max_x - r_min_x + 1) if r_max_x >= r_min_x else 0
+						_pending_render_res["ref_dup_h"] = (r_max_y - r_min_y + 1) if r_max_y >= r_min_y else 0
+						_pending_render_res["dup_iou"] = (float(u_inter) / float(u_uni)) if u_uni > 0 else 0.0
+						_pending_render_res["dup_bands_ok"] = all_dup_bands
+					if _pending_ref_sv != null:
+						root.remove_child(_pending_ref_sv)
+						_pending_ref_sv.free()
+						_pending_ref_sv = null
 						_pending_ref_lbl = null
 					var dn_r2 = _pending_inst.get_node_or_null(_pending_dup_path)
 					if dn_r2 is Label:
@@ -1856,19 +2572,127 @@ func _process(_delta: float) -> bool:
 						return false
 					elif cn_r is VisualInstance3D:
 						cn_r.layers = _pending_saved_layers
+			elif _pending_render_stage == 25:
+				if _frames < 2:
+					return false
+				var img_nt = root.get_texture().get_image()
+				var tn_r = _pending_inst.get_node_or_null("Title")
+				if tn_r is Label:
+					tn_r.visible_ratio = _pending_saved_vr
+					tn_r.visible_characters = _pending_saved_vc
+				if _pending_render_res.has("box_rect") and _pending_img_bctrl != null:
+					var bm_nt = _measure_box_draw(img_nt, _pending_img_b, _pending_img_bctrl, _pending_render_res["box_rect"])
+					var exp_nt: int = int(bm_nt["exp_tot"])
+					var miss_nt: int = int(bm_nt["tot"]) - int(bm_nt["matched"])
+					var rcc_nt: int = int(bm_nt.get("max_raw_miss_cc", 0))
+					_pending_render_res["box_draw_ok"] = (
+						bool(_pending_render_res.get("box_draw_ok", false))
+						and (exp_nt >= 100)
+						and (miss_nt <= maxi(8, int(0.005 * float(exp_nt))))
+						and (rcc_nt < 16)
+					)
+				else:
+					_pending_render_res["box_draw_ok"] = false
+				_pending_img_bctrl = null
 			elif _pending_render_stage == 3:
 				if _frames < 2:
 					return false
 				var img_rc = root.get_texture().get_image()
+				_pending_img_rc_mask = img_rc
 				var diff_rc = _count_diff_pixels(img_rc, _pending_img_c)
 				_pending_render_res["ref_cube_px"] = diff_rc["changed"]
 				_pending_render_res["ref_cube_w"] = diff_rc["w"]
 				_pending_render_res["ref_cube_h"] = diff_rc["h"]
 				_pending_render_res["ref_cube_cx"] = diff_rc["cx"]
 				_pending_render_res["ref_cube_cy"] = diff_rc["cy"]
-				var icov = _cube_interior_coverage(_pending_img_a, img_rc, _pending_img_c)
+				# Render seed-lit control cube in an isolated own_world_3d SubViewport with exact seed Sun & Floor lighting
+				var sv3 = SubViewport.new()
+				sv3.own_world_3d = true
+				sv3.size = Vector2i(img_rc.get_width(), img_rc.get_height())
+				sv3.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+				var cam_orig = _pending_inst.get_node_or_null("Camera3D")
+				var sv_cam = Camera3D.new()
+				if cam_orig is Camera3D:
+					sv_cam.global_transform = cam_orig.global_transform
+					sv_cam.fov = cam_orig.fov
+					sv_cam.near = cam_orig.near
+					sv_cam.far = cam_orig.far
+				else:
+					sv_cam.transform = Transform3D(Vector3(1, 0, 0), Vector3(0, 0.924, -0.383), Vector3(0, 0.383, 0.924), Vector3(0, 2.0, 4.5))
+				sv3.add_child(sv_cam)
+				sv_cam.current = true
+				var sv_sun = DirectionalLight3D.new()
+				sv_sun.transform = Transform3D(Vector3(0.866, 0.0, -0.5), Vector3(-0.354, 0.707, -0.612), Vector3(0.354, 0.707, 0.612), Vector3(0.0, 4.0, 0.0))
+				sv_sun.shadow_enabled = true
+				sv3.add_child(sv_sun)
+				_pending_ref_sv3d_sun = sv_sun
+				var sv_flr = MeshInstance3D.new()
+				var flr_pm = PlaneMesh.new()
+				flr_pm.size = Vector2(8.0, 8.0)
+				sv_flr.mesh = flr_pm
+				var flr_m = StandardMaterial3D.new()
+				flr_m.albedo_color = Color(0.28, 0.52, 0.72, 1.0)
+				sv_flr.material_override = flr_m
+				sv3.add_child(sv_flr)
+				var sv_cube = MeshInstance3D.new()
+				var c_bm = BoxMesh.new()
+				var cn_orig = _pending_inst.get_node_or_null("Cube")
+				c_bm.size = cn_orig.mesh.size if (cn_orig is MeshInstance3D and cn_orig.mesh is BoxMesh) else Vector3(1.2, 1.2, 1.2)
+				sv_cube.mesh = c_bm
+				var lmat = StandardMaterial3D.new()
+				lmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+				var cr: float = 0.85
+				var cg: float = 0.35
+				var cb: float = 0.15
+				var s_env = OS.get_environment("CUA_SEED_CUBE_RGB")
+				if s_env != "":
+					var sp = s_env.split(",")
+					if sp.size() == 3:
+						cr = float(sp[0])
+						cg = float(sp[1])
+						cb = float(sp[2])
+				lmat.albedo_color = Color(cr, cg, cb, 1.0)
+				sv_cube.material_override = lmat
+				if cn_orig is Node3D:
+					sv_cube.global_transform = cn_orig.global_transform
+				sv3.add_child(sv_cube)
+				_pending_ref_sv3d = sv3
+				root.add_child(sv3)
+				_pending_render_stage = 35
+				_frames = 0
+				return false
+			elif _pending_render_stage == 35:
+				if _frames < 2:
+					return false
+				var img_rc_lit: Image = _pending_ref_sv3d.get_texture().get_image() if _pending_ref_sv3d != null else null
+				_pending_img_rc_lit = img_rc_lit
+				var icov = _cube_interior_coverage(_pending_img_a, _pending_img_rc_mask, _pending_img_c, img_rc_lit)
 				_pending_render_res["cube_int_tot"] = icov["interior"]
 				_pending_render_res["cube_int_cov"] = icov["covered"]
+				_pending_render_res["cube_int_cm"] = icov["color_match"]
+				_pending_render_res["cube_int_merr"] = icov["mean_err"]
+				if _pending_ref_sv3d_sun != null:
+					_pending_ref_sv3d_sun.shadow_enabled = false
+				_pending_render_stage = 36
+				_frames = 0
+				return false
+			elif _pending_render_stage == 36:
+				if _frames < 2:
+					return false
+				var img_rc_noshad: Image = _pending_ref_sv3d.get_texture().get_image() if _pending_ref_sv3d != null else null
+				var flit = _floor_lit_and_shadow_match(_pending_img_a, _pending_img_b, _pending_img_rc_mask, _pending_img_c, _pending_img_rc_lit, img_rc_noshad)
+				_pending_render_res["floor_lit_tot"] = flit["flr_int"]
+				_pending_render_res["floor_lit_cm"] = flit["flr_cm"]
+				_pending_render_res["floor_lit_merr"] = flit["flr_merr"]
+				_pending_render_res["floor_shad_tot"] = flit["shad_int"]
+				_pending_render_res["floor_shad_cm"] = flit["shad_cm"]
+				_pending_render_res["floor_shad_merr"] = flit["shad_merr"]
+				_pending_ref_sv3d_sun = null
+				_pending_img_rc_lit = null
+				if _pending_ref_sv3d != null:
+					root.remove_child(_pending_ref_sv3d)
+					_pending_ref_sv3d.free()
+					_pending_ref_sv3d = null
 				if _pending_ref_cube != null:
 					root.remove_child(_pending_ref_cube)
 					_pending_ref_cube.free()
@@ -2001,6 +2825,7 @@ func _process(_delta: float) -> bool:
 		_walk_nodes(_pending_inst, _pending_inst, nodes, anims)
 		var res_out := {
 			"ok": true,
+			"scene_sig": str(_pending_inst.get_meta("_cua_scene_sig", "")),
 			"script_bind_ok": bool(_pending_inst.get_meta("_cua_script_bind_ok", true)),
 			"base_scene_paths": _pending_inst.get_meta("_cua_base_scene_paths", []),
 			"saved_tree": _pending_saved_tree,
@@ -2032,7 +2857,6 @@ func _init() -> void:
 	var script_path = args[0]
 	var method_name = args[1]
 	var test_construct = (args.size() >= 3 and args[2] == "construct")
-	var has_remap = FileAccess.file_exists(script_path + ".remap")
 	var phys_src = FileAccess.get_file_as_string(script_path) if FileAccess.file_exists(script_path) else ""
 	printerr("CUA_GDMETA_BEGIN")
 	var scr = ResourceLoader.load(script_path, "Script", ResourceLoader.CACHE_MODE_IGNORE)
@@ -2041,7 +2865,7 @@ func _init() -> void:
 	var init_ok := false
 	var loaded := false
 	var has_base_scr := false
-	var src_match = (not has_remap) and (phys_src != "") and (scr is Script) and (scr.source_code == phys_src)
+	var src_match = (phys_src != "") and (scr is Script) and (scr.source_code == phys_src)
 	if scr is Script and scr.can_instantiate() and src_match:
 		loaded = true
 		base_t = str(scr.get_instance_base_type())
@@ -2125,7 +2949,7 @@ func _init() -> void:
 				else:
 					var srp = str(pval.resource_path)
 					if srp.begins_with("res://") and not srp.contains("::"):
-						if FileAccess.file_exists(srp + ".remap") or (not FileAccess.file_exists(srp)) or pval.source_code != FileAccess.get_file_as_string(srp):
+						if (not FileAccess.file_exists(srp)) or pval.source_code != FileAccess.get_file_as_string(srp):
 							p_ok = false
 					if p_ok:
 						var probe_obj = pval.new()
@@ -2225,7 +3049,7 @@ func _step_auto_obs() -> bool:
 			_timing_ok = false
 	for lm_t in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5]:
 		var lm_step = target_ticks if lm_t >= 1.5 else int(round(lm_t * hz))
-		if _play_ticks == lm_step:
+		if lm_step > 0 and _play_ticks == lm_step:
 			if absf(cur_t - lm_t) > time_tol:
 				_timing_ok = false
 	if cur_t > 1e-4 and cur_t <= 2.0 + 1e-3:
@@ -2237,7 +3061,7 @@ func _step_auto_obs() -> bool:
 	var max_wait_ticks: int = target_ticks + maxi(5, int(ceil(0.15 * hz)))
 	if _play_ticks < max_wait_ticks and cur_t < 1.5 - 1e-4:
 		return false
-	var min_ticks: int = maxi(4, int(round(1.0 * hz)))
+	var min_ticks: int = maxi(1, mini(target_ticks, int(round(1.0 * hz))))
 	var min_end_ticks: int = maxi(1, target_ticks - maxi(2, int(ceil(0.08 * hz))))
 	var ok = (
 		_ap.active
@@ -2342,7 +3166,7 @@ func _process(_delta: float) -> bool:
 		_mv = cmv
 		_is_phys = (int(_ap.callback_mode_process) == 0)
 		_hz = float(Engine.physics_ticks_per_second) if _is_phys else 60.0
-		if _hz < 4.0:
+		if (not is_finite(_hz)) or _hz <= 0.0:
 			printerr("CUA_ANIM_END")
 			print("ANIM_RT_OK:false")
 			_done = true
@@ -2357,7 +3181,8 @@ func _process(_delta: float) -> bool:
 		return false
 	if _is_phys:
 		_idle_guard += 1
-		if _idle_guard > 150:
+		var max_guard: int = maxi(180, int(ceil(60.0 * (float(int(ceil(1.5 * _hz)) + 5) / maxf(0.5, _hz)))))
+		if _idle_guard > max_guard:
 			printerr("CUA_ANIM_END")
 			print("ANIM_RT_OK:false")
 			_done = true
@@ -2435,6 +3260,8 @@ var _frames: int = 0
 var _stage: int = 0
 var _done: bool = false
 var _img_a: Image = null
+var _img_b: Image = null
+var _ctrl_cube: MeshInstance3D = null
 var _saved_layers: int = 1
 
 func _count_diff(a: Image, b: Image) -> Dictionary:
@@ -2460,7 +3287,7 @@ func _sh_remap_list_active(val) -> bool:
 		return false
 	if val.size() == 0:
 		return false
-	var cur_loc = TranslationServer.get_locale()
+	var cur_loc = TranslationServer.get_locale().strip_edges()
 	if cur_loc == "":
 		cur_loc = "en"
 	for entry_v in val:
@@ -2468,8 +3295,8 @@ func _sh_remap_list_active(val) -> bool:
 		var idx = entry.rfind(":")
 		if idx <= 0:
 			continue
-		var tgt = entry.substr(0, idx)
-		var loc = entry.substr(idx + 1)
+		var tgt = entry.substr(0, idx).strip_edges()
+		var loc = entry.substr(idx + 1).strip_edges()
 		if tgt == "" or loc == "":
 			continue
 		if TranslationServer.compare_locales(cur_loc, loc) > 0 and FileAccess.file_exists(tgt):
@@ -2537,13 +3364,37 @@ func _process(_delta: float) -> bool:
 		_stage = 1
 		_frames = 0
 		return false
+	if _stage == 1:
+		if _frames < 2:
+			return false
+		_img_b = root.get_texture().get_image()
+		var rc = MeshInstance3D.new()
+		var bm = BoxMesh.new()
+		bm.size = sb.mesh.size if (sb.mesh is BoxMesh) else Vector3(1.2, 1.2, 1.2)
+		rc.mesh = bm
+		var rmat = StandardMaterial3D.new()
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.albedo_color = Color(0.15, 0.95, 0.25, 1.0)
+		rc.material_override = rmat
+		rc.global_transform = sb.global_transform
+		_ctrl_cube = rc
+		root.add_child(rc)
+		_stage = 2
+		_frames = 0
+		return false
 	if _frames < 2:
 		return false
-	var img_b = root.get_texture().get_image()
+	var img_c = root.get_texture().get_image()
+	if _ctrl_cube != null:
+		root.remove_child(_ctrl_cube)
+		_ctrl_cube.free()
+		_ctrl_cube = null
 	sb.layers = _saved_layers
-	var diff = _count_diff(_img_a, img_b)
+	var diff = _count_diff(_img_a, _img_b)
+	var cdiff = _count_diff(img_c, _img_b)
 	var spx = int(diff["changed"])
 	var gpx = int(diff["green"])
+	var cpx = int(cdiff["changed"])
 	var smat = sb.get_active_material(0) if (sb.mesh != null and sb.mesh.get_surface_count() > 0) else null
 	var has_ov = (sb.material_overlay != null)
 	var has_np = (smat != null and smat.next_pass != null)
@@ -2556,10 +3407,11 @@ func _process(_delta: float) -> bool:
 			var want_src = FileAccess.get_file_as_string("res://_cua_target_shader.txt")
 			if want_src != "" and smat.shader.code != want_src:
 				target_ok = false
-		sh_ok = (rp == "res://cube.gdshader") and (not FileAccess.file_exists(rp + ".remap")) and (not _has_sh_translation_remap(rp)) and (phys != "") and (smat.shader.code == phys) and target_ok
+		sh_ok = (rp == "res://cube.gdshader") and (phys != "") and (smat.shader.code == phys) and target_ok
 	var cam = root.get_camera_3d()
 	var cam_ok = (cam != null) and ((cam.cull_mask & sb.layers) != 0)
-	var ok = sh_ok and cam_ok and (not has_ov) and (not has_np) and (gpx >= 1000) and (gpx * 2 >= spx)
+	var cov_ok = (cpx >= 16) and (spx >= maxi(16, int(0.75 * float(cpx)))) and (spx <= int(1.25 * float(cpx))) and (gpx * 5 >= spx * 4)
+	var ok = sh_ok and cam_ok and (not has_ov) and (not has_np) and cov_ok
 	printerr("CUA_SH_END")
 	print("SHADER_RT_OK:" + ("true" if ok else "false"))
 	_done = true
@@ -2570,8 +3422,27 @@ func _process(_delta: float) -> bool:
 _CUA_CHECK_PCK_SCENE_GD = r'''extends SceneTree
 
 var _want_title: String = ""
+var _box_probe_bg: String = ""
+var _box_grid_frames: Array = []
+var _box_ref99_rgb: Array = []
+var _title_probe_frames: Array = []
+var _title_ref_probe: Array = []
 var _frames: int = 0
 var _total_frames: int = 0
+var _seen_scene_frames: int = 0
+var _draw_frames: int = 0
+var _stage0_done: bool = false
+var _stage0_nodes_ok: bool = false
+var _pre_snap: Dictionary = {}
+var _d30_snap: Dictionary = {}
+var _d30_clones: Array = []
+var _startup_vis_ok: bool = true
+var _startup_title_crops: Array = []
+var _startup_title_rects: Array = []
+var _startup_title_pos: Array = []
+var _startup_box_crops: Array = []
+var _startup_box_rects: Array = []
+var _startup_box_inner: Array = []
 var _stage: int = 0
 var _done: bool = false
 var _img_full: Image = null
@@ -2626,8 +3497,6 @@ func _has_clip_children_on_chain(ci: CanvasItem) -> bool:
 	while cur != null:
 		if cur is CanvasItem and int(cur.clip_children) != 0:
 			return true
-		if cur is CanvasItem and cur.top_level:
-			break
 		cur = cur.get_parent()
 	return false
 
@@ -2817,10 +3686,10 @@ func _compare_title_alpha_masks(
 			var acb = img_tb.get_pixel(x, y)
 			var acw = img_tw.get_pixel(x, y)
 			var abl = maxf(maxf(absf(acw.r - acb.r), absf(acw.g - acb.g)), absf(acw.b - acb.b))
-			if rbl <= 0.02:
+			if rbl <= 0.03:
 				ref_core += 1
 				col_ref_core[ci] += 1
-				if abl <= 0.02:
+				if abl <= maxf(0.03, rbl + 0.02):
 					act_core_match += 1
 					col_act_core[ci] += 1
 			var mr = (rbl <= 0.50)
@@ -2902,17 +3771,387 @@ func _make_matching_empty_stylebox(lbl: Label) -> StyleBoxEmpty:
 	return sb
 
 func _freeze_subtree(n: Node) -> void:
-	n.process_mode = Node.PROCESS_MODE_DISABLED
+	# Never set paused=true or process_mode=PROCESS_MODE_DISABLED (both deliver NOTIFICATION_PAUSED)
+	# and never disconnect built-in node signals (Viewport registers internal C++ listeners).
+	n.set_process(false)
+	n.set_physics_process(false)
+	n.set_process_internal(false)
+	n.set_physics_process_internal(false)
+	n.set_process_input(false)
+	n.set_process_unhandled_input(false)
+	n.set_process_shortcut_input(false)
+	n.set_process_unhandled_key_input(false)
+	if n is Timer:
+		(n as Timer).stop()
+	elif n is AnimationPlayer:
+		(n as AnimationPlayer).stop()
 	for c in n.get_children():
 		_freeze_subtree(c)
 
+func _detach_subtree_scripts(n: Node) -> void:
+	if n.get_script() != null and not n.has_method("_draw"):
+		n.set_script(null)
+	for c in n.get_children():
+		_detach_subtree_scripts(c)
+
+func _freeze_after_startup() -> void:
+	Engine.time_scale = 0.0
+	for sname in ["process_frame", "physics_frame"]:
+		for conn in get_signal_connection_list(sname):
+			var cb: Callable = conn["callable"]
+			if is_connected(sname, cb):
+				disconnect(sname, cb)
+	for rs_sig in ["frame_pre_draw", "frame_post_draw"]:
+		for conn in RenderingServer.get_signal_connection_list(rs_sig):
+			var rcb: Callable = conn["callable"]
+			if RenderingServer.is_connected(rs_sig, rcb):
+				RenderingServer.disconnect(rs_sig, rcb)
+	for rch in root.get_children():
+		_freeze_subtree(rch)
+
+func _snapshot_draw_state() -> Dictionary:
+	var cs = current_scene
+	var box = cs.get_node_or_null("Box") if cs != null else null
+	var title = cs.get_node_or_null("Title") if cs != null else null
+	var nodes_ok: bool = (cs != null and box is ColorRect and title is Label)
+	var snap: Dictionary = {"nodes_ok": nodes_ok}
+	if not nodes_ok:
+		return snap
+	var vp_s: Viewport = cs.get_viewport()
+	var vp_scull: int = vp_s.canvas_cull_mask if vp_s != null else 0xffffffff
+	var vp_srect: Rect2 = vp_s.get_visible_rect() if vp_s != null else Rect2()
+	var s_bxf: Transform2D = box.get_global_transform_with_canvas()
+	var s_brect := Rect2(s_bxf * Vector2.ZERO, Vector2.ZERO).expand(s_bxf * Vector2(box.size.x, 0.0)).expand(s_bxf * Vector2(0.0, box.size.y)).expand(s_bxf * box.size)
+	var s_txf: Transform2D = title.get_global_transform_with_canvas()
+	var s_trect := Rect2(s_txf * Vector2.ZERO, Vector2.ZERO).expand(s_txf * Vector2(title.size.x, 0.0)).expand(s_txf * Vector2(0.0, title.size.y)).expand(s_txf * title.size)
+	var s_ba: float = _eff_alpha(box) * box.color.a
+	var s_fa: float = title.label_settings.font_color.a if title.label_settings != null else title.get_theme_color("font_color").a
+	var s_ta: float = _eff_alpha(title) * s_fa
+	var s_vp_tol := vp_srect.grow(0.01)
+	var s_clip_ok := true
+	if title.clip_text or title.clip_contents:
+		var sfnt: Font = title.label_settings.font if (title.label_settings != null and title.label_settings.font != null) else title.get_theme_font("font")
+		var sfsz: int = title.label_settings.font_size if title.label_settings != null else title.get_theme_font_size("font_size")
+		if sfnt != null:
+			var sstr: Vector2 = sfnt.get_string_size(title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, sfsz)
+			var ssb: StyleBox = title.get_theme_stylebox("normal")
+			var ml: float = maxf(0.0, ssb.get_margin(SIDE_LEFT)) if ssb != null else 0.0
+			var mr: float = maxf(0.0, ssb.get_margin(SIDE_RIGHT)) if ssb != null else 0.0
+			var mt: float = maxf(0.0, ssb.get_margin(SIDE_TOP)) if ssb != null else 0.0
+			var mb: float = maxf(0.0, ssb.get_margin(SIDE_BOTTOM)) if ssb != null else 0.0
+			if (title.size.x - ml - mr) < sstr.x - 1.0 or (title.size.y - mt - mb) < sstr.y - 1.0:
+				s_clip_ok = false
+	var vis_ok: bool = not (
+		(not box.is_visible_in_tree())
+		or _has_hidden_canvas_layer(box)
+		or (not _visible_in_vp_mask(box, vp_scull))
+		or _has_clip_children_on_chain(box)
+		or s_ba < 0.99
+		or box.size.x <= 0.0
+		or box.size.y <= 0.0
+		or (not s_vp_tol.encloses(s_brect))
+		or (not title.is_visible_in_tree())
+		or _has_hidden_canvas_layer(title)
+		or (not _visible_in_vp_mask(title, vp_scull))
+		or _has_clip_children_on_chain(title)
+		or s_ta < 0.99
+		or (not s_clip_ok)
+		or title.uppercase
+		or title.text != _want_title
+		or title.visible_ratio < 1.0
+		or (title.visible_characters != -1 and title.visible_characters < title.text.length())
+		or title.size.x <= 0.0
+		or title.size.y <= 0.0
+		or (not s_vp_tol.encloses(s_trect))
+	)
+	var anc_states: Array = []
+	for start_n in [box, title]:
+		var cur: Node = start_n.get_parent()
+		while cur != null and cur != root:
+			if cur is CanvasItem:
+				anc_states.append({"node": cur, "vis": cur.visible, "mod": cur.modulate, "smod": cur.self_modulate})
+			elif cur is CanvasLayer:
+				anc_states.append({"node": cur, "vis": cur.visible})
+			cur = cur.get_parent()
+	snap["vp_rect"] = vp_srect
+	snap["bxf"] = s_bxf
+	snap["brect"] = s_brect
+	snap["bsize"] = box.size
+	snap["txf"] = s_txf
+	snap["trect"] = s_trect
+	snap["tsize"] = title.size
+	snap["vis_ok"] = vis_ok
+	snap["cs"] = cs
+	snap["box"] = box
+	snap["title"] = title
+	snap["box_parent"] = box.get_parent()
+	snap["title_parent"] = title.get_parent()
+	snap["box_vis"] = box.visible
+	snap["box_pos"] = box.position
+	snap["box_rot"] = box.rotation
+	snap["box_scale"] = box.scale
+	snap["box_col"] = box.color
+	snap["box_mod"] = box.modulate
+	snap["box_smod"] = box.self_modulate
+	snap["title_vis"] = title.visible
+	snap["title_pos"] = title.position
+	snap["title_rot"] = title.rotation
+	snap["title_scale"] = title.scale
+	snap["title_text"] = title.text
+	snap["title_vr"] = title.visible_ratio
+	snap["title_vc"] = title.visible_characters
+	snap["title_mod"] = title.modulate
+	snap["title_smod"] = title.self_modulate
+	snap["anc_states"] = anc_states
+	return snap
+
+func _restore_draw30_snap(snap: Dictionary) -> bool:
+	if not bool(snap.get("nodes_ok", false)):
+		return false
+	var cs = snap.get("cs")
+	var box = snap.get("box")
+	var title = snap.get("title")
+	if not is_instance_valid(cs) or not is_instance_valid(box) or not is_instance_valid(title):
+		return false
+	var bp = snap.get("box_parent")
+	if box.get_parent() == null and is_instance_valid(bp):
+		bp.add_child(box)
+	var tp = snap.get("title_parent")
+	if title.get_parent() == null and is_instance_valid(tp):
+		tp.add_child(title)
+	for st in snap.get("anc_states", []):
+		var an = st.get("node")
+		if is_instance_valid(an):
+			if an is CanvasItem:
+				an.visible = st["vis"]
+				an.modulate = st["mod"]
+				an.self_modulate = st["smod"]
+			elif an is CanvasLayer:
+				an.visible = st["vis"]
+	box.visible = snap["box_vis"]
+	box.position = snap["box_pos"]
+	box.size = snap["bsize"]
+	box.rotation = snap["box_rot"]
+	box.scale = snap["box_scale"]
+	box.color = snap["box_col"]
+	box.modulate = snap["box_mod"]
+	box.self_modulate = snap["box_smod"]
+	title.visible = snap["title_vis"]
+	title.position = snap["title_pos"]
+	title.size = snap["tsize"]
+	title.rotation = snap["title_rot"]
+	title.scale = snap["title_scale"]
+	title.text = snap["title_text"]
+	title.visible_ratio = snap["title_vr"]
+	title.visible_characters = snap["title_vc"]
+	title.modulate = snap["title_mod"]
+	title.self_modulate = snap["title_smod"]
+	return true
+
+func _free_d30_clones() -> void:
+	for entry in _d30_clones:
+		var cl = entry.get("node")
+		if is_instance_valid(cl) and cl.get_parent() == null:
+			cl.free()
+	_d30_clones.clear()
+
+func _clone_root_for_draw30(cur_cs: Node) -> void:
+	_free_d30_clones()
+	for rch in root.get_children():
+		if not is_instance_valid(rch) or rch.is_queued_for_deletion():
+			continue
+		var cl: Node = rch.duplicate(0)
+		if cl != null:
+			_d30_clones.append({"node": cl, "is_cs": (rch == cur_cs)})
+
+func _swap_in_d30_clones() -> bool:
+	if _d30_clones.is_empty():
+		return false
+	var new_cs: Node = null
+	for entry in _d30_clones:
+		if bool(entry.get("is_cs", false)):
+			var cand = entry.get("node")
+			if is_instance_valid(cand):
+				new_cs = cand
+				break
+	if new_cs == null:
+		_free_d30_clones()
+		return false
+	var old_children: Array = root.get_children()
+	for rch in old_children:
+		if not is_instance_valid(rch):
+			continue
+		_detach_subtree_scripts(rch)
+		root.remove_child(rch)
+		if not rch.is_queued_for_deletion():
+			rch.free()
+	current_scene = null
+	for entry in _d30_clones:
+		var cl = entry.get("node")
+		if is_instance_valid(cl):
+			root.add_child(cl)
+	_d30_clones.clear()
+	current_scene = new_cs
+	var b = new_cs.get_node_or_null("Box")
+	var t = new_cs.get_node_or_null("Title")
+	return (b is ColorRect and t is Label)
+
+func _on_frame_pre_draw() -> void:
+	if _stage != 0 or _done or _stage0_done:
+		return
+	var cs = current_scene
+	var box = cs.get_node_or_null("Box") if cs != null else null
+	var title = cs.get_node_or_null("Title") if cs != null else null
+	if cs != null and box is ColorRect and title is Label and _box_probe_bg != "":
+		var bg_col_p: Color = Color(1, 1, 1, 1) if _box_probe_bg == "white" else Color(0, 0, 0, 1)
+		if _bg_probe == null or not is_instance_valid(_bg_probe):
+			_bg_probe = ColorRect.new()
+			_bg_probe.show_behind_parent = true
+			_bg_probe.position = Vector2.ZERO
+			_bg_probe.size = box.size
+			_bg_probe.color = bg_col_p
+			box.add_child(_bg_probe)
+		else:
+			_bg_probe.size = box.size
+		if _tbg_probe == null or not is_instance_valid(_tbg_probe):
+			_had_t_sb_ov = title.has_theme_stylebox_override("normal")
+			_saved_t_sb = title.get_theme_stylebox("normal") if _had_t_sb_ov else null
+			title.add_theme_stylebox_override("normal", _make_matching_empty_stylebox(title))
+			_tbg_probe = ColorRect.new()
+			_tbg_probe.show_behind_parent = true
+			_tbg_probe.position = Vector2.ZERO
+			_tbg_probe.size = title.size
+			_tbg_probe.color = bg_col_p
+			title.add_child(_tbg_probe)
+		else:
+			_tbg_probe.size = title.size
+	_pre_snap = _snapshot_draw_state()
+
+func _on_frame_post_draw() -> void:
+	if _stage != 0 or _done or _stage0_done:
+		return
+	_draw_frames += 1
+	_seen_scene_frames = _draw_frames
+	var p_img: Image = root.get_texture().get_image()
+	var nodes_ok: bool = bool(_pre_snap.get("nodes_ok", false))
+	if not nodes_ok:
+		if _box_probe_bg != "":
+			_box_grid_frames.append([])
+			_title_probe_frames.append([])
+		else:
+			_startup_vis_ok = false
+	elif _box_probe_bg != "":
+		var vp_prect: Rect2 = _pre_snap["vp_rect"]
+		var p_bxf: Transform2D = _pre_snap["bxf"]
+		var p_brect: Rect2 = _pre_snap["brect"]
+		var p_bsize: Vector2 = _pre_snap["bsize"]
+		var p_trect: Rect2 = _pre_snap["trect"]
+		var box_entry: Array = []
+		var t_entry: Array = []
+		if p_img != null and vp_prect.size.x > 0.0 and vp_prect.size.y > 0.0:
+			var pw: int = p_img.get_width()
+			var ph: int = p_img.get_height()
+			var psx: float = float(pw) / vp_prect.size.x
+			var psy: float = float(ph) / vp_prect.size.y
+			var p_bimg_xf: Transform2D = Transform2D(Vector2(psx, 0.0), Vector2(0.0, psy), Vector2(-vp_prect.position.x * psx, -vp_prect.position.y * psy)) * p_bxf
+			var bx0_p: int = clampi(int(floor((p_brect.position.x - vp_prect.position.x) * psx)), 0, pw)
+			var by0_p: int = clampi(int(floor((p_brect.position.y - vp_prect.position.y) * psy)), 0, ph)
+			var bx1_p: int = clampi(int(ceil((p_brect.end.x - vp_prect.position.x) * psx)), 0, pw)
+			var by1_p: int = clampi(int(ceil((p_brect.end.y - vp_prect.position.y) * psy)), 0, ph)
+			if bx1_p > bx0_p and by1_p > by0_p and absf(p_bimg_xf.determinant()) > 1e-6:
+				var inv_bxf: Transform2D = p_bimg_xf.affine_inverse()
+				var bcrop: Image = p_img.get_region(Rect2i(bx0_p, by0_p, bx1_p - bx0_p, by1_p - by0_p))
+				bcrop.convert(Image.FORMAT_RGBH)
+				var bb64: String = Marshalls.raw_to_base64(bcrop.get_data().compress(FileAccess.COMPRESSION_GZIP))
+				box_entry = [
+					bx0_p,
+					by0_p,
+					bx1_p - bx0_p,
+					by1_p - by0_p,
+					inv_bxf.x.x,
+					inv_bxf.x.y,
+					inv_bxf.y.x,
+					inv_bxf.y.y,
+					inv_bxf.origin.x,
+					inv_bxf.origin.y,
+					p_bsize.x,
+					p_bsize.y,
+					bb64,
+				]
+			var tx0: int = clampi(int(ceil((p_trect.position.x - vp_prect.position.x) * psx)), 0, pw)
+			var ty0: int = clampi(int(ceil((p_trect.position.y - vp_prect.position.y) * psy)), 0, ph)
+			var tx1: int = clampi(int(floor((p_trect.end.x - vp_prect.position.x) * psx)), 0, pw)
+			var ty1: int = clampi(int(floor((p_trect.end.y - vp_prect.position.y) * psy)), 0, ph)
+			if tx1 > tx0 and ty1 > ty0:
+				var tcrop: Image = p_img.get_region(Rect2i(tx0, ty0, tx1 - tx0, ty1 - ty0))
+				tcrop.convert(Image.FORMAT_RGBH)
+				var tb64: String = Marshalls.raw_to_base64(tcrop.get_data().compress(FileAccess.COMPRESSION_GZIP))
+				t_entry = [
+					tx0,
+					ty0,
+					tx1 - tx0,
+					ty1 - ty0,
+					(p_trect.position.x - vp_prect.position.x) * psx,
+					(p_trect.position.y - vp_prect.position.y) * psy,
+					tb64,
+				]
+		_box_grid_frames.append(box_entry)
+		_title_probe_frames.append(t_entry)
+	else:
+		var vp_srect: Rect2 = _pre_snap["vp_rect"]
+		var s_brect: Rect2 = _pre_snap["brect"]
+		var s_trect: Rect2 = _pre_snap["trect"]
+		if not bool(_pre_snap.get("vis_ok", false)):
+			_startup_vis_ok = false
+		if p_img != null and vp_srect.size.x > 0.0 and vp_srect.size.y > 0.0:
+			var s_iw: int = p_img.get_width()
+			var s_ih: int = p_img.get_height()
+			var s_sx: float = float(s_iw) / vp_srect.size.x
+			var s_sy: float = float(s_ih) / vp_srect.size.y
+			var cx0: int = clampi(int(floor((s_trect.position.x - vp_srect.position.x) * s_sx)) - 4, 0, s_iw)
+			var cy0: int = clampi(int(floor((s_trect.position.y - vp_srect.position.y) * s_sy)), 0, s_ih)
+			var cx1: int = clampi(int(ceil((s_trect.end.x - vp_srect.position.x) * s_sx)) + 256, 0, s_iw)
+			var cy1: int = clampi(int(ceil((s_trect.end.y - vp_srect.position.y) * s_sy)), 0, s_ih)
+			if cx1 > cx0 and cy1 > cy0:
+				var cr_i := Rect2i(cx0, cy0, cx1 - cx0, cy1 - cy0)
+				_startup_title_crops.append(p_img.get_region(cr_i))
+				_startup_title_rects.append(cr_i)
+				_startup_title_pos.append(Vector2((s_trect.position.x - vp_srect.position.x) * s_sx, (s_trect.position.y - vp_srect.position.y) * s_sy))
+			var b_in_x0: int = clampi(int(ceil((s_brect.position.x - vp_srect.position.x) * s_sx)), 0, s_iw)
+			var b_in_y0: int = clampi(int(ceil((s_brect.position.y - vp_srect.position.y) * s_sy)), 0, s_ih)
+			var b_in_x1: int = clampi(int(floor((s_brect.end.x - vp_srect.position.x) * s_sx)), 0, s_iw)
+			var b_in_y1: int = clampi(int(floor((s_brect.end.y - vp_srect.position.y) * s_sy)), 0, s_ih)
+			var bx0: int = clampi(b_in_x0 - 4, 0, s_iw)
+			var by0: int = clampi(b_in_y0 - 4, 0, s_ih)
+			var bx1: int = clampi(b_in_x1 + 4, 0, s_iw)
+			var by1: int = clampi(b_in_y1 + 4, 0, s_ih)
+			if bx1 > bx0 and by1 > by0:
+				var bcr_i := Rect2i(bx0, by0, bx1 - bx0, by1 - by0)
+				_startup_box_crops.append(p_img.get_region(bcr_i))
+				_startup_box_rects.append(bcr_i)
+				_startup_box_inner.append(Rect2i(b_in_x0, b_in_y0, maxi(0, b_in_x1 - b_in_x0), maxi(0, b_in_y1 - b_in_y0)))
+	if _draw_frames >= 30:
+		_stage0_done = true
+		_stage0_nodes_ok = nodes_ok
+		_d30_snap = _pre_snap.duplicate(false)
+		if nodes_ok:
+			_clone_root_for_draw30(_pre_snap["cs"])
+		if _box_probe_bg == "":
+			_img_full = p_img
+		_freeze_after_startup()
+
 func _initialize() -> void:
 	_want_title = OS.get_environment("CUA_WANT_TITLE")
+	_box_probe_bg = OS.get_environment("CUA_BOX_PROBE_BG")
+	if _box_probe_bg != "":
+		root.use_hdr_2d = true
 	if _want_title == "":
 		print("PCK_SCENE_OK:false")
 		_done = true
 		quit(2)
 		return
+	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)
+	RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
 	var ms = ProjectSettings.get_setting_with_override("application/run/main_scene")
 	var resolved := ""
 	if ms is String or ms is StringName:
@@ -2960,10 +4199,12 @@ func _box_exact_coverage(
 	var max_bleed: float = 0.0
 	var total: int = 0
 	var vis_cov: int = 0
+	var hx_cov: float = 0.5 * (absf(inv_xf.x.x) + absf(inv_xf.y.x))
+	var hy_cov: float = 0.5 * (absf(inv_xf.x.y) + absf(inv_xf.y.y))
 	for y in range(y0, y1):
 		for x in range(x0, x1):
 			var lp: Vector2 = inv_xf * Vector2(float(x) + 0.5, float(y) + 0.5)
-			if lp.x >= 0.49 and lp.x <= box_size.x - 0.49 and lp.y >= 0.49 and lp.y <= box_size.y - 0.49:
+			if lp.x >= hx_cov - 1e-3 and lp.x <= box_size.x - hx_cov + 1e-3 and lp.y >= hy_cov - 1e-3 and lp.y <= box_size.y - hy_cov + 1e-3:
 				total += 1
 				var cb = img_blk.get_pixel(x, y)
 				var cw = img_wht.get_pixel(x, y)
@@ -2981,35 +4222,76 @@ func _process(_delta: float) -> bool:
 		return true
 	_total_frames += 1
 	_frames += 1
-	if current_scene == null:
-		if _total_frames < 30:
-			return false
-		print("PCK_SCENE_OK:false")
-		_done = true
-		quit(0)
-		return true
 	var cs = current_scene
-	var box = cs.get_node_or_null("Box")
-	var title = cs.get_node_or_null("Title")
-	if not (box is ColorRect and title is Label):
-		if _total_frames < 30:
-			return false
-		print("PCK_SCENE_OK:false")
-		_done = true
-		quit(0)
-		return true
+	var box = cs.get_node_or_null("Box") if cs != null else null
+	var title = cs.get_node_or_null("Title") if cs != null else null
+	var nodes_ok: bool = (cs != null and box is ColorRect and title is Label)
 	if _stage == 0:
-		if _total_frames < 18:
+		# All 30 startup samples are paired 1-to-1 at render time via _on_frame_pre_draw / _on_frame_post_draw.
+		if not _stage0_done:
 			return false
-		paused = true
-		for sname in ["process_frame", "physics_frame"]:
-			for conn in get_signal_connection_list(sname):
-				var cb: Callable = conn["callable"]
-				if is_connected(sname, cb):
-					disconnect(sname, cb)
-		for rch in root.get_children():
-			_freeze_subtree(rch)
-		_img_full = root.get_texture().get_image()
+		_freeze_after_startup()
+		var swapped_ok: bool = _stage0_nodes_ok and _swap_in_d30_clones()
+		if not swapped_ok:
+			_free_d30_clones()
+			if _box_probe_bg != "":
+				print("BOX_STARTUP_GRID:" + JSON.stringify({"frames": _box_grid_frames, "ref99": _box_ref99_rgb}))
+				print("TITLE_STARTUP_PROBE:" + JSON.stringify({"frames": _title_probe_frames, "ref": _title_ref_probe}))
+			else:
+				print("PCK_SCENE_OK:false")
+			_done = true
+			quit(0)
+			return true
+		cs = current_scene
+		box = cs.get_node_or_null("Box")
+		title = cs.get_node_or_null("Title")
+		if _box_probe_bg != "":
+			var bg_col_p: Color = Color(1, 1, 1, 1) if _box_probe_bg == "white" else Color(0, 0, 0, 1)
+			var wrap_p = Node2D.new()
+			wrap_p.transform = _d30_snap["txf"]
+			wrap_p.z_index = 4096
+			var rlbl_p = Label.new()
+			rlbl_p.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+			rlbl_p.text = _want_title
+			rlbl_p.uppercase = false
+			rlbl_p.horizontal_alignment = title.horizontal_alignment
+			rlbl_p.vertical_alignment = title.vertical_alignment
+			rlbl_p.autowrap_mode = title.autowrap_mode
+			rlbl_p.position = Vector2.ZERO
+			rlbl_p.size = title.size
+			rlbl_p.add_theme_stylebox_override("normal", _make_matching_empty_stylebox(title))
+			var rfnt_p: Font = title.label_settings.font if (title.label_settings != null and title.label_settings.font != null) else title.get_theme_font("font")
+			var rfsz_p: int = title.label_settings.font_size if title.label_settings != null else title.get_theme_font_size("font_size")
+			var rfc_p: Color = title.label_settings.font_color if title.label_settings != null else title.get_theme_color("font_color")
+			if rfnt_p != null:
+				rlbl_p.add_theme_font_override("font", rfnt_p)
+			rlbl_p.add_theme_font_size_override("font_size", rfsz_p)
+			rlbl_p.add_theme_color_override("font_color", Color(rfc_p.r, rfc_p.g, rfc_p.b, 0.99))
+			var rtbg_p = ColorRect.new()
+			rtbg_p.show_behind_parent = true
+			rtbg_p.position = Vector2.ZERO
+			rtbg_p.size = title.size
+			rtbg_p.color = bg_col_p
+			rlbl_p.add_child(rtbg_p)
+			wrap_p.add_child(rlbl_p)
+			var rlay_p = CanvasLayer.new()
+			rlay_p.layer = 128
+			rlay_p.add_child(wrap_p)
+			var rbox_bg = ColorRect.new()
+			rbox_bg.position = Vector2(0, 0)
+			rbox_bg.size = Vector2(8, 8)
+			rbox_bg.color = bg_col_p
+			rlay_p.add_child(rbox_bg)
+			var rbox_fg = ColorRect.new()
+			rbox_fg.position = Vector2(0, 0)
+			rbox_fg.size = Vector2(8, 8)
+			rbox_fg.color = Color(box.color.r, box.color.g, box.color.b, 0.99)
+			rlay_p.add_child(rbox_fg)
+			_ref_layer = rlay_p
+			root.add_child(rlay_p)
+			_stage = 10
+			_frames = 0
+			return false
 		_bg_probe = ColorRect.new()
 		_bg_probe.show_behind_parent = true
 		_bg_probe.position = Vector2.ZERO
@@ -3019,6 +4301,44 @@ func _process(_delta: float) -> bool:
 		_stage = 1
 		_frames = 0
 		return false
+	if _stage == 10:
+		if _frames < 2:
+			return false
+		var vp_r: Viewport = cs.get_viewport()
+		var vp_rrect: Rect2 = vp_r.get_visible_rect() if vp_r != null else Rect2()
+		var r_txf: Transform2D = title.get_global_transform_with_canvas()
+		var r_trect := Rect2(r_txf * Vector2.ZERO, Vector2.ZERO).expand(r_txf * Vector2(title.size.x, 0.0)).expand(r_txf * Vector2(0.0, title.size.y)).expand(r_txf * title.size)
+		var r_img: Image = root.get_texture().get_image()
+		if r_img != null and vp_rrect.size.x > 0.0 and vp_rrect.size.y > 0.0:
+			var rw: int = r_img.get_width()
+			var rh: int = r_img.get_height()
+			var rsx: float = float(rw) / vp_rrect.size.x
+			var rsy: float = float(rh) / vp_rrect.size.y
+			var rtx0: int = clampi(int(ceil((r_trect.position.x - vp_rrect.position.x) * rsx)), 0, rw)
+			var rty0: int = clampi(int(ceil((r_trect.position.y - vp_rrect.position.y) * rsy)), 0, rh)
+			var rtx1: int = clampi(int(floor((r_trect.end.x - vp_rrect.position.x) * rsx)), 0, rw)
+			var rty1: int = clampi(int(floor((r_trect.end.y - vp_rrect.position.y) * rsy)), 0, rh)
+			if rtx1 > rtx0 and rty1 > rty0:
+				var rtcrop: Image = r_img.get_region(Rect2i(rtx0, rty0, rtx1 - rtx0, rty1 - rty0))
+				rtcrop.convert(Image.FORMAT_RGBH)
+				var rtb64: String = Marshalls.raw_to_base64(rtcrop.get_data().compress(FileAccess.COMPRESSION_GZIP))
+				_title_ref_probe = [
+					rtx0,
+					rty0,
+					rtx1 - rtx0,
+					rty1 - rty0,
+					(r_trect.position.x - vp_rrect.position.x) * rsx,
+					(r_trect.position.y - vp_rrect.position.y) * rsy,
+					rtb64,
+				]
+			if rw >= 8 and rh >= 8:
+				var rc99: Color = r_img.get_pixel(4, 4)
+				_box_ref99_rgb = [rc99.r, rc99.g, rc99.b]
+		print("BOX_STARTUP_GRID:" + JSON.stringify({"frames": _box_grid_frames, "ref99": _box_ref99_rgb}))
+		print("TITLE_STARTUP_PROBE:" + JSON.stringify({"frames": _title_probe_frames, "ref": _title_ref_probe}))
+		_done = true
+		quit(0)
+		return true
 	if _stage == 1:
 		if _frames < 2:
 			return false
@@ -3090,8 +4410,8 @@ func _process(_delta: float) -> bool:
 		wrap.z_index = 4096
 		var rlbl = Label.new()
 		rlbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		rlbl.text = title.text
-		rlbl.uppercase = title.uppercase
+		rlbl.text = _want_title
+		rlbl.uppercase = false
 		rlbl.horizontal_alignment = title.horizontal_alignment
 		rlbl.vertical_alignment = title.vertical_alignment
 		rlbl.autowrap_mode = title.autowrap_mode
@@ -3101,10 +4421,12 @@ func _process(_delta: float) -> bool:
 		var rfnt: Font = title.label_settings.font if (title.label_settings != null and title.label_settings.font != null) else title.get_theme_font("font")
 		var rfsz: int = title.label_settings.font_size if title.label_settings != null else title.get_theme_font_size("font_size")
 		var rfc: Color = title.label_settings.font_color if title.label_settings != null else title.get_theme_color("font_color")
+		var r_fa: float = title.label_settings.font_color.a if title.label_settings != null else title.get_theme_color("font_color").a
+		var r_ta: float = clampf(_eff_alpha(title) * r_fa, 0.99, 1.0)
 		if rfnt != null:
 			rlbl.add_theme_font_override("font", rfnt)
 		rlbl.add_theme_font_size_override("font_size", rfsz)
-		rlbl.add_theme_color_override("font_color", Color(rfc.r, rfc.g, rfc.b, 1.0))
+		rlbl.add_theme_color_override("font_color", Color(rfc.r, rfc.g, rfc.b, r_ta))
 		var rtbg = ColorRect.new()
 		rtbg.show_behind_parent = true
 		rtbg.position = Vector2.ZERO
@@ -3161,19 +4483,7 @@ func _process(_delta: float) -> bool:
 	var box_in_vp = vp_vis_rect.size.x > 0.0 and vp_vis_rect.size.y > 0.0 and vp_tol_rect.encloses(brect)
 	var title_in_vp = vp_vis_rect.size.x > 0.0 and vp_vis_rect.size.y > 0.0 and vp_tol_rect.encloses(trect)
 	var title_chars_ok = (title.visible_characters == -1 or title.visible_characters >= title.text.length()) and title.visible_ratio >= 1.0 and title.lines_skipped == 0 and title.get_visible_line_count() >= 1 and _pck_font_glyph_ok(title)
-	var title_unclipped = (not title.clip_text) and (int(title.text_overrun_behavior) == 0)
-	if not title_unclipped:
-		var fnt = title.label_settings.font if (title.label_settings != null and title.label_settings.font != null) else title.get_theme_font("font")
-		var fsz = title.label_settings.font_size if title.label_settings != null else title.get_theme_font_size("font_size")
-		var disp_txt = title.text.to_upper() if title.uppercase else title.text
-		var lsb = title.get_theme_stylebox("normal")
-		var pad_x = (lsb.get_margin(SIDE_LEFT) + lsb.get_margin(SIDE_RIGHT)) if lsb != null else 0.0
-		var pad_y = (lsb.get_margin(SIDE_TOP) + lsb.get_margin(SIDE_BOTTOM)) if lsb != null else 0.0
-		var avail_w = maxf(0.0, title.size.x - pad_x)
-		var avail_h = maxf(0.0, title.size.y - pad_y)
-		if fnt != null:
-			var str_sz = fnt.get_string_size(disp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz)
-			title_unclipped = (avail_w + 1.0 >= str_sz.x and avail_h + 1.0 >= str_sz.y)
+	var title_unclipped := true
 	# Ground-truth rendered pixel verification in the actual OpenGL3 framebuffer + window bounds + opacity
 	var render_ok := false
 	if _img_full != null and _img_no_box != null and img_no_title != null and _img_bg_black != null and _img_bg_white != null and vp_vis_rect.size.x > 0.0 and vp_vis_rect.size.y > 0.0:
@@ -3210,10 +4520,73 @@ func _process(_delta: float) -> bool:
 		var tstats = _diff_stats_in_rect(_img_full, img_no_title, title_img_rect, 4.0)
 		var bg_bleed = float(bcov["max_bleed"])
 		var amask = _compare_title_alpha_masks(_img_t_black, _img_t_white, _img_ref_tb, _img_ref_tw, _img_full, img_no_title, title_img_rect)
+		var startup_box_ok := true
+		if _startup_box_crops.size() > 0:
+			var rbx0: int = clampi(int(ceil(box_img_rect.position.x)) + 2, 0, _img_full.get_width())
+			var rby0: int = clampi(int(ceil(box_img_rect.position.y)) + 2, 0, _img_full.get_height())
+			var rbx1: int = clampi(int(floor(box_img_rect.end.x)) - 2, 0, _img_full.get_width())
+			var rby1: int = clampi(int(floor(box_img_rect.end.y)) - 2, 0, _img_full.get_height())
+			var ref_box_bins := {}
+			var best_rb_n := -1
+			var ref_box_col := Color(0, 0, 0, 1)
+			for rby in range(rby0, rby1, 2):
+				for rbx in range(rbx0, rbx1, 2):
+					var rbc = _img_full.get_pixel(rbx, rby)
+					var rbk = "%d,%d,%d" % [int(round(rbc.r * 32.0)), int(round(rbc.g * 32.0)), int(round(rbc.b * 32.0))]
+					var rbn: int = int(ref_box_bins.get(rbk, 0)) + 1
+					ref_box_bins[rbk] = rbn
+					if rbn > best_rb_n:
+						best_rb_n = rbn
+						ref_box_col = rbc
+			for bci in range(_startup_box_crops.size()):
+				var bcimg: Image = _startup_box_crops[bci]
+				var bcrect: Rect2i = _startup_box_rects[bci]
+				var binner: Rect2i = _startup_box_inner[bci]
+				if bcimg == null or binner.size.x < 6 or binner.size.y < 6:
+					startup_box_ok = false
+					break
+				var bcw: int = bcrect.size.x
+				var bch: int = bcrect.size.y
+				var lx0: int = binner.position.x - bcrect.position.x
+				var ly0: int = binner.position.y - bcrect.position.y
+				var lx1: int = binner.end.x - bcrect.position.x
+				var ly1: int = binner.end.y - bcrect.position.y
+				var b_bg_bins := {}
+				var best_bbg_n := -1
+				var b_bg_col := Color(0, 0, 0, 1)
+				for py in range(bch):
+					for px in range(bcw):
+						if px >= lx0 - 1 and px < lx1 + 1 and py >= ly0 - 1 and py < ly1 + 1:
+							continue
+						var bgc = bcimg.get_pixel(px, py)
+						var bgk = "%d,%d,%d" % [int(round(bgc.r * 32.0)), int(round(bgc.g * 32.0)), int(round(bgc.b * 32.0))]
+						var bgn: int = int(b_bg_bins.get(bgk, 0)) + 1
+						b_bg_bins[bgk] = bgn
+						if bgn > best_bbg_n:
+							best_bbg_n = bgn
+							b_bg_col = bgc
+				var bf_tot: int = 0
+				var bf_vis: int = 0
+				var in_x0: int = clampi(lx0 + 2, 0, bcw)
+				var in_y0: int = clampi(ly0 + 2, 0, bch)
+				var in_x1: int = clampi(lx1 - 2, 0, bcw)
+				var in_y1: int = clampi(ly1 - 2, 0, bch)
+				for py in range(in_y0, in_y1, 2):
+					for px in range(in_x0, in_x1, 2):
+						bf_tot += 1
+						var cpx = bcimg.get_pixel(px, py)
+						var d_bg_b = maxf(maxf(absf(cpx.r - b_bg_col.r), absf(cpx.g - b_bg_col.g)), absf(cpx.b - b_bg_col.b))
+						var d_rf_b = maxf(maxf(absf(cpx.r - ref_box_col.r), absf(cpx.g - ref_box_col.g)), absf(cpx.b - ref_box_col.b))
+						if d_bg_b > 0.05 and d_rf_b <= 0.12:
+							bf_vis += 1
+				if bf_tot < 20 or float(bf_vis) < 0.70 * float(bf_tot):
+					startup_box_ok = false
+					break
 		var box_px_ok = (
 			img_w >= 1.0 and img_h >= 1.0
 			and win_w >= 1.0 and win_h >= 1.0
 			and win_rect.encloses(bs_rect)
+			and startup_box_ok
 			and bg_bleed <= 0.015
 			and int(bcov["total"]) >= 80
 			and float(bcov["vis_cov"]) >= 0.90 * float(bcov["total"])
@@ -3253,8 +4626,117 @@ func _process(_delta: float) -> bool:
 			and int(tstats["w"]) >= int(0.85 * float(ref_mw))
 			and int(tstats["h"]) >= int(0.75 * float(ref_mh))
 		)
+		var startup_crops_ok := true
+		var ref_t_ch: int = int(tstats["changed"])
+		var ref_t_w: int = int(tstats["w"])
+		if ref_t_ch >= 40 and ref_t_w >= 12 and _startup_title_crops.size() > 0:
+			var r_x0: int = clampi(int(floor(title_img_rect.position.x)) - 4, 0, _img_full.get_width())
+			var r_y0: int = clampi(int(floor(title_img_rect.position.y)), 0, _img_full.get_height())
+			var r_x1: int = clampi(int(ceil(title_img_rect.end.x)) + 4, 0, _img_full.get_width())
+			var r_y1: int = clampi(int(ceil(title_img_rect.end.y)), 0, _img_full.get_height())
+			var r_bw: int = maxi(0, r_x1 - r_x0)
+			var r_bh: int = maxi(0, r_y1 - r_y0)
+			var ref_mask := PackedByteArray()
+			ref_mask.resize(r_bw * r_bh)
+			var ref_col := PackedInt32Array()
+			ref_col.resize(r_bw)
+			var ref_c_min: int = r_bw
+			var ref_c_max: int = -1
+			var ref_r_min: int = r_bh
+			var ref_r_max: int = -1
+			for ry in range(r_y0, r_y1):
+				var rly: int = ry - r_y0
+				var roff: int = rly * r_bw
+				for rx in range(r_x0, r_x1):
+					var rc1 = _img_full.get_pixel(rx, ry)
+					var rc2 = img_no_title.get_pixel(rx, ry)
+					if maxf(maxf(absf(rc1.r - rc2.r), absf(rc1.g - rc2.g)), absf(rc1.b - rc2.b)) > 0.05:
+						var rlx: int = rx - r_x0
+						ref_mask[roff + rlx] = 1
+						ref_col[rlx] += 1
+						if rlx < ref_c_min: ref_c_min = rlx
+						if rlx > ref_c_max: ref_c_max = rlx
+						if rly < ref_r_min: ref_r_min = rly
+						if rly > ref_r_max: ref_r_max = rly
+			for ci in range(_startup_title_crops.size()):
+				var cimg: Image = _startup_title_crops[ci]
+				var crect: Rect2i = _startup_title_rects[ci]
+				var spos: Vector2 = _startup_title_pos[ci] if ci < _startup_title_pos.size() else Vector2(title_img_rect.position.x, title_img_rect.position.y)
+				if cimg == null or crect.size.x <= 0 or crect.size.y <= 0:
+					startup_crops_ok = false
+					break
+				if crect.end.x > img_no_title.get_width() or crect.end.y > img_no_title.get_height():
+					startup_crops_ok = false
+					break
+				var cw_i: int = crect.size.x
+				var ch_i: int = crect.size.y
+				var dx_off: int = int(round(spos.x - title_img_rect.position.x))
+				var dy_off: int = int(round(spos.y - title_img_rect.position.y))
+				# Estimate same-frame background color strictly from non-glyph background pixels inside Title's own rect
+				var bg_bins := {}
+				var best_bg_n := -1
+				var bg_col := cimg.get_pixel(0, 0)
+				for rly in range(0, r_bh, 2):
+					var fy_b: int = (r_y0 + rly + dy_off) - crect.position.y
+					if fy_b < 0 or fy_b >= ch_i:
+						continue
+					var roff_b: int = rly * r_bw
+					for rlx in range(0, r_bw, 2):
+						if ref_mask[roff_b + rlx] != 0:
+							continue
+						var fx_b: int = (r_x0 + rlx + dx_off) - crect.position.x
+						if fx_b < 0 or fx_b >= cw_i:
+							continue
+						var bc = cimg.get_pixel(fx_b, fy_b)
+						var bk = "%d,%d,%d" % [int(round(bc.r * 32.0)), int(round(bc.g * 32.0)), int(round(bc.b * 32.0))]
+						var bn: int = int(bg_bins.get(bk, 0)) + 1
+						bg_bins[bk] = bn
+						if bn > best_bg_n:
+							best_bg_n = bn
+							bg_col = bc
+				# Measure glyph coverage strictly at the exact reference glyph locations (shifted by Title frame position)
+				var f_ch: int = 0
+				var f_min_x: int = r_bw
+				var f_max_x: int = -1
+				var f_col := PackedInt32Array()
+				f_col.resize(r_bw)
+				if ref_r_max >= ref_r_min and ref_c_max >= ref_c_min:
+					for rly in range(ref_r_min, ref_r_max + 1):
+						var roff_g: int = rly * r_bw
+						var fy_g: int = (r_y0 + rly + dy_off) - crect.position.y
+						if fy_g < 0 or fy_g >= ch_i:
+							continue
+						for rlx in range(ref_c_min, ref_c_max + 1):
+							if ref_mask[roff_g + rlx] == 0:
+								continue
+							var fx_g: int = (r_x0 + rlx + dx_off) - crect.position.x
+							if fx_g < 0 or fx_g >= cw_i:
+								continue
+							var c1 = cimg.get_pixel(fx_g, fy_g)
+							if maxf(maxf(absf(c1.r - bg_col.r), absf(c1.g - bg_col.g)), absf(c1.b - bg_col.b)) > 0.08:
+								f_ch += 1
+								f_col[rlx] += 1
+								if rlx < f_min_x: f_min_x = rlx
+								if rlx > f_max_x: f_max_x = rlx
+				var f_w: int = (f_max_x - f_min_x + 1) if f_max_x >= f_min_x else 0
+				if f_ch < int(0.75 * float(ref_t_ch)) or f_w < ref_t_w - 3:
+					startup_crops_ok = false
+					break
+				if ref_c_max >= ref_c_min:
+					var dead_c: int = 0
+					for rx_i in range(ref_c_min, ref_c_max + 1):
+						if ref_col[rx_i] >= 2 and f_col[rx_i] == 0:
+							dead_c += 1
+							if dead_c >= 3:
+								startup_crops_ok = false
+								break
+						else:
+							dead_c = 0
+					if not startup_crops_ok:
+						break
 		var title_px_ok = (
 			win_rect.encloses(ts_rect)
+			and startup_crops_ok
 			and int(tstats["changed"]) >= min_t_px
 			and int(tstats["w"]) >= min_t_w
 			and int(tstats["h"]) >= min_t_h
@@ -3280,7 +4762,9 @@ func _process(_delta: float) -> bool:
 		and title_unclipped
 		and title_geom_ok
 		and title_in_vp
+		and _startup_vis_ok
 		and render_ok
+		and (not title.uppercase)
 		and title.text == _want_title
 	):
 		ok = true
@@ -3336,8 +4820,8 @@ def _fmt_exact_double(v: object) -> str:
     return f"{fv:.12g}"
 
 
-def _check_file_exists(root: Path, rel: str) -> bool | None:
-    """Safely check whether rel exists under root without following symlinks (None if invalid path)."""
+def _check_file_exists(root: Path, rel: str) -> bool | str | None:
+    """Safely check whether rel exists under root without following symlinks (None if invalid path, 'UNKNOWN' if parent/stat is uninspectable)."""
     if not rel or rel.startswith("/") or ".." in Path(rel).parts:
         return None
     parts = Path(rel).parts
@@ -3345,17 +4829,26 @@ def _check_file_exists(root: Path, rel: str) -> bool | None:
         return None
     dir_fd = -1
     try:
-        dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            return "UNKNOWN"
         for part in parts[:-1]:
-            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            except FileNotFoundError:
+                return False
+            except OSError:
+                return "UNKNOWN"
             os.close(dir_fd)
             dir_fd = nxt
-        os.lstat(parts[-1], dir_fd=dir_fd)
-        return True
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return False
+        try:
+            os.lstat(parts[-1], dir_fd=dir_fd)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return "UNKNOWN"
     finally:
         if dir_fd >= 0:
             try:
@@ -3491,7 +4984,7 @@ def _unescape_godot_string(s: str) -> str:
             return "\r"
         if tok == "t":
             return "\t"
-        if tok in ('"', "\\"):
+        if tok in ('"', "\\", "/", "'"):
             return tok
         if tok.startswith(("u", "U")):
             try:
@@ -3584,10 +5077,24 @@ def _parse_section_props(body: list[str]) -> dict[str, str]:
             continue
         k, _, v0 = st.partition("=")
         key = k.strip()
-        chunks = [v0.strip()]
+        if len(key) >= 2 and key[0] == '"' and key[-1] == '"':
+            key = _unescape_godot_string(key[1:-1])
+        val0 = v0.strip()
+        chunks: list[str] = []
         state: list[object] = [0, None]
-        _bracket_delta(v0, state)
         idx += 1
+        if val0:
+            chunks.append(val0)
+            _bracket_delta(val0, state)
+        else:
+            # Handle newline immediately after '=' (e.g. `script =\n  ExtResource("1")`)
+            while idx < len(body):
+                nxt0 = body[idx].strip()
+                idx += 1
+                if nxt0:
+                    chunks.append(nxt0)
+                    _bracket_delta(nxt0, state)
+                    break
         while idx < len(body) and (int(state[0]) > 0 or state[1] is not None):
             nxt = body[idx].strip()
             chunks.append(nxt)
@@ -4102,6 +5609,560 @@ def _probe_active_custom_override(
     return False, ""
 
 
+def _collect_settings_override_paths(proj_dir: Path) -> set[Path]:
+    """Return project.godot, override.cfg, all *.cfg files, and any file referenced by project_settings_override."""
+    targets: set[Path] = set()
+    for base_name in ("project.godot", "override.cfg"):
+        bp = proj_dir / base_name
+        if bp.is_file() and not bp.is_symlink():
+            targets.add(bp)
+            try:
+                txt = bp.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                txt = ""
+            for m in re.finditer(r'project_settings_override[^=\n]*=\s*"([^"]+)"', txt):
+                ov_p = m.group(1).strip()
+                if ov_p.startswith("res://"):
+                    rel_ov = ov_p.removeprefix("res://")
+                    if ".." not in Path(rel_ov).parts:
+                        cand = proj_dir / rel_ov
+                        if cand.is_file() and not cand.is_symlink():
+                            targets.add(cand)
+    try:
+        for cur_root, dirs, fnames in os.walk(proj_dir, followlinks=False):
+            dirs[:] = [d for d in dirs if d != ".godot" and not (Path(cur_root) / d).is_symlink()]
+            for fn in fnames:
+                if fn.endswith(".cfg"):
+                    cp = Path(cur_root) / fn
+                    if cp.is_file() and not cp.is_symlink():
+                        targets.add(cp)
+    except OSError:
+        pass
+    return targets
+
+
+def _project_has_redirections(src_proj: Path) -> bool:
+    """Return True if src_proj contains any .remap sidecar, active custom settings override, project.binary, or non-empty translation_remaps."""
+    try:
+        for cur_root, dirs, fnames in os.walk(src_proj, followlinks=False):
+            dirs[:] = [d for d in dirs if d != ".godot" and not (Path(cur_root) / d).is_symlink()]
+            for fn in fnames:
+                if fn.endswith(".remap"):
+                    return True
+        for cp in _collect_settings_override_paths(src_proj):
+            txt = _strip_godot_comments_multiline(cp.read_text(encoding="utf-8", errors="replace"))
+            if re.search(r"(?m)^\s*(?:locale/)?translation_remaps(?:\.[A-Za-z0-9_.-]+)?\s*=\s*\{(?!\s*\})", txt):
+                return True
+            if re.search(r'(?m)^\s*(?:config/)?project_settings_override(?:\.[A-Za-z0-9_.-]+)?\s*=\s*"[^"]+"', txt):
+                return True
+        if (src_proj / "project.binary").is_file():
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def _strip_redirections_with_stock(grade: object, proj: Path, tmp: Path, home: Path) -> None:
+    """Remove .remap sidecars, project.binary, and all Godot-parsed translation_remaps keys using stock ConfigFile."""
+    for cur_root, dirs, fnames in os.walk(proj, followlinks=False):
+        dirs[:] = [d for d in dirs if d != ".godot"]
+        for fn in fnames:
+            if fn.endswith(".remap"):
+                try:
+                    (Path(cur_root) / fn).unlink()
+                except OSError:
+                    pass
+    pb = proj / "project.binary"
+    if pb.is_file():
+        try:
+            pb.unlink()
+        except OSError:
+            pass
+    cfg_res: list[str] = []
+    for cp in sorted(_collect_settings_override_paths(proj)):
+        if cp.is_file() and not cp.is_symlink():
+            try:
+                cfg_res.append(f"res://{cp.relative_to(proj).as_posix()}")
+            except ValueError:
+                pass
+    if cfg_res and GOLD_BIN.is_file() and os.access(GOLD_BIN, os.X_OK):
+        (proj / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
+        grade._run_stock_isolated(
+            GOLD_BIN,
+            ["--headless", "--path", str(proj), "--script", "res://_cua_inspect.gd", "--", "strip_remaps", *cfg_res],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=20.0,
+            use_display=False,
+        )
+    _strip_redirections_in_copy(proj)
+
+
+def _strip_redirections_in_copy(proj: Path) -> None:
+    """Remove .remap sidecars and locale/translation_remaps entries inside an isolated stock copy (including custom override files)."""
+    for cur_root, dirs, fnames in os.walk(proj, followlinks=False):
+        dirs[:] = [d for d in dirs if d != ".godot"]
+        for fn in fnames:
+            if fn.endswith(".remap"):
+                try:
+                    (Path(cur_root) / fn).unlink()
+                except OSError:
+                    pass
+    for cp in _collect_settings_override_paths(proj):
+        if not cp.is_file() or cp.is_symlink():
+            continue
+        try:
+            lines = cp.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        except OSError:
+            continue
+        out_lines: list[str] = []
+        skip_depth = 0
+        for ln in lines:
+            st = ln.strip()
+            if skip_depth > 0:
+                skip_depth += ln.count("{") + ln.count("[") - ln.count("}") - ln.count("]")
+                skip_depth = max(skip_depth, 0)
+                continue
+            if st.startswith(("locale/translation_remaps", "translation_remaps")):
+                skip_depth = ln.count("{") + ln.count("[") - ln.count("}") - ln.count("]")
+                skip_depth = max(skip_depth, 0)
+                continue
+            out_lines.append(ln)
+        try:
+            cp.write_text("".join(out_lines), encoding="utf-8")
+        except OSError:
+            pass
+    pb = proj / "project.binary"
+    if pb.is_file():
+        try:
+            pb.unlink()
+        except OSError:
+            pass
+
+
+def _parse_tscn_header_attrs(hdr_inner: str) -> tuple[str, dict[str, str]]:
+    """Parse a Godot .tscn/.tres section header body (inside [...]) allowing spaces, tabs, newlines, and quoted/unquoted values."""
+    s = hdr_inner.strip()
+    if not s:
+        return "", {}
+    m_tag = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(.*)", s, re.DOTALL)
+    if not m_tag:
+        return "", {}
+    sec_type = m_tag.group(1)
+    rest = m_tag.group(2)
+    attrs: dict[str, str] = {}
+    i = 0
+    n = len(rest)
+    while i < n:
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        k_start = i
+        while i < n and not rest[i].isspace() and rest[i] != "=":
+            i += 1
+        key = rest[k_start:i]
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n or rest[i] != "=":
+            break
+        i += 1
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if rest[i] == '"':
+            i += 1
+            buf: list[str] = []
+            while i < n:
+                ch = rest[i]
+                if ch == "\\" and i + 1 < n:
+                    buf.append(ch)
+                    buf.append(rest[i + 1])
+                    i += 2
+                    continue
+                if ch == '"':
+                    i += 1
+                    break
+                buf.append(ch)
+                i += 1
+            attrs[key] = _unescape_godot_string("".join(buf))
+        else:
+            v_start = i
+            depth = 0
+            while i < n:
+                ch = rest[i]
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}" and depth > 0:
+                    depth -= 1
+                elif ch.isspace() and depth == 0:
+                    break
+                i += 1
+            attrs[key] = rest[v_start:i]
+    return sec_type, attrs
+
+
+def _find_close_bracket(s: str) -> int:
+    in_q = False
+    esc = False
+    for ci, ch in enumerate(s):
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_q:
+            esc = True
+            continue
+        if ch == '"':
+            in_q = not in_q
+            continue
+        if ch == "]" and not in_q:
+            return ci
+    return -1
+
+
+_TSCN_SECTION_TYPES = frozenset(
+    {
+        "gd_scene",
+        "gd_resource",
+        "ext_resource",
+        "sub_resource",
+        "node",
+        "connection",
+        "editable",
+        "resource",
+    }
+)
+
+
+def _strip_godot_comments_multiline(text: str) -> str:
+    """Strip ';' comments outside double-quoted strings while preserving newlines and quoted content."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_q = False
+    esc = False
+    while i < n:
+        ch = text[i]
+        if in_q:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_q = False
+            i += 1
+            continue
+        if ch == '"':
+            in_q = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ";":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _iter_tscn_sections(text: str) -> list[tuple[str, dict[str, str], list[str]]]:
+    """Tokenize Godot .tscn sections across arbitrary whitespace, adjacent headers, inline properties, and multiline headers."""
+    src = _strip_godot_comments_multiline(text)
+    sections: list[tuple[str, dict[str, str], list[str]]] = []
+    cur_type = ""
+    cur_attrs: dict[str, str] = {}
+    body_buf: list[str] = []
+    i = 0
+    n = len(src)
+    in_q = False
+    esc = False
+    depth = 0
+    prev_nonws = ""
+    while i < n:
+        ch = src[i]
+        if in_q:
+            body_buf.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_q = False
+                prev_nonws = '"'
+            i += 1
+            continue
+        if ch == '"':
+            in_q = True
+            body_buf.append(ch)
+            i += 1
+            continue
+        if ch == "[" and depth == 0 and prev_nonws not in ("=", ",", "(", "[", "{", ":"):
+            rel_close = _find_close_bracket(src[i:])
+            if rel_close > 0:
+                cpos = i + rel_close
+                inner = src[i + 1 : cpos]
+                sec_t, sec_a = _parse_tscn_header_attrs(inner)
+                if sec_t in _TSCN_SECTION_TYPES:
+                    body_txt = "".join(body_buf).strip()
+                    if cur_type or body_txt:
+                        sections.append((cur_type, cur_attrs, body_txt.splitlines() if body_txt else []))
+                    cur_type = sec_t
+                    cur_attrs = sec_a
+                    body_buf = []
+                    i = cpos + 1
+                    prev_nonws = "]"
+                    continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        if not ch.isspace():
+            prev_nonws = ch
+        body_buf.append(ch)
+        i += 1
+    body_txt = "".join(body_buf).strip()
+    if cur_type or body_txt:
+        sections.append((cur_type, cur_attrs, body_txt.splitlines() if body_txt else []))
+    return sections
+
+
+def _collect_tscn_ext_paths(src_proj: Path, res_paths: set[str]) -> set[str]:
+    """Collect serialized [ext_resource path=...] targets declared directly in the given res:// scene files."""
+    found: set[str] = set()
+    for rp in res_paths:
+        if not rp.startswith("res://"):
+            continue
+        rel_p = rp.removeprefix("res://")
+        if ".." in Path(rel_p).parts:
+            continue
+        fp = src_proj / rel_p
+        if not fp.is_file() or fp.is_symlink():
+            continue
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for sec_t, attrs, _ in _iter_tscn_sections(txt):
+            if sec_t == "ext_resource" and "path" in attrs:
+                found.add(_canonical_res_path(attrs["path"]))
+    return found
+
+
+def _tokenize_godot_body(body_lines: list[str]) -> list[tuple[str, str]]:
+    """Tokenize a Godot .tscn section body into (kind, value) tokens preserving multiline quoted strings."""
+    src = _strip_godot_comments_multiline("\n".join(body_lines))
+    toks: list[tuple[str, str]] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == '"':
+            i += 1
+            buf: list[str] = []
+            while i < n:
+                c2 = src[i]
+                if c2 == "\\" and i + 1 < n:
+                    buf.append(c2)
+                    buf.append(src[i + 1])
+                    i += 2
+                    continue
+                if c2 == '"':
+                    i += 1
+                    break
+                buf.append(c2)
+                i += 1
+            toks.append(("STR", _unescape_godot_string("".join(buf))))
+            continue
+        if ch in "=()[]{},&^:":
+            toks.append(("SYM", ch))
+            i += 1
+            continue
+        j = i
+        while j < n and not src[j].isspace() and src[j] not in '"=()[]{},&^:':
+            j += 1
+        toks.append(("ID", src[i:j]))
+        i = j
+    return toks
+
+
+def _extract_root_serialized_script_path(tscn_txt: str) -> str | None:
+    """Return the serialized res:// path of the [ext_resource] assigned to the root node's script property."""
+    ext_by_id: dict[str, str] = {}
+    root_body: list[str] | None = None
+    for sec_t, attrs, body in _iter_tscn_sections(tscn_txt):
+        if sec_t == "ext_resource" and "id" in attrs and "path" in attrs:
+            ext_by_id[attrs["id"]] = _canonical_res_path(attrs["path"])
+        elif sec_t == "node" and root_body is None and "parent" not in attrs:
+            root_body = body
+    if root_body is None:
+        return None
+    toks = _tokenize_godot_body(root_body)
+    depth = 0
+    script_rhs: list[tuple[str, str]] | None = None
+    i = 0
+    nt = len(toks)
+    while i < nt:
+        tk, tv = toks[i]
+        if depth == 0 and tk in ("ID", "STR") and i + 1 < nt and toks[i + 1] == ("SYM", "="):
+            key = tv
+            i += 2
+            rhs: list[tuple[str, str]] = []
+            while i < nt:
+                if depth == 0 and toks[i][0] in ("ID", "STR") and i + 1 < nt and toks[i + 1] == ("SYM", "="):
+                    break
+                if toks[i][0] == "SYM" and toks[i][1] in "([{":
+                    depth += 1
+                elif toks[i][0] == "SYM" and toks[i][1] in ")]}" and depth > 0:
+                    depth -= 1
+                rhs.append(toks[i])
+                i += 1
+            if key == "script":
+                script_rhs = rhs
+            continue
+        if tk == "SYM" and tv in "([{":
+            depth += 1
+        elif tk == "SYM" and tv in ")]}" and depth > 0:
+            depth -= 1
+        i += 1
+    if (
+        script_rhs is not None
+        and len(script_rhs) == 4
+        and script_rhs[1] == ("SYM", "(")
+        and script_rhs[3] == ("SYM", ")")
+    ):
+        if script_rhs[0] == ("ID", "ExtResource") and script_rhs[2][0] in ("STR", "ID"):
+            rid = script_rhs[2][1]
+            if rid in ext_by_id:
+                return ext_by_id[rid]
+        elif script_rhs[0] == ("ID", "Resource") and script_rhs[2][0] == "STR":
+            rpath = script_rhs[2][1].strip()
+            if rpath.startswith("res://"):
+                return _canonical_res_path(rpath)
+    return None
+
+
+def _check_main_script_seed_preserved(cur_gd: str, seed_gd: str) -> bool:
+    """Verify the attached script equals seed_gd after stripping only newly added top-level _on_box_mouse_entered handler block(s)."""
+    seed_lines = [ln.rstrip() for ln in seed_gd.splitlines() if ln.strip()]
+    if not seed_lines:
+        return True
+    out_lines: list[str] = []
+    in_handler = False
+    for raw_ln in cur_gd.splitlines():
+        ln = raw_ln.rstrip()
+        st = ln.strip()
+        if not st:
+            continue
+        is_top_level = not raw_ln[0].isspace()
+        if in_handler:
+            if is_top_level:
+                in_handler = False
+            else:
+                continue
+        if is_top_level and re.match(r"^func\s+_on_box_mouse_entered\s*\(", st):
+            in_handler = True
+            continue
+        out_lines.append(ln)
+    return out_lines == seed_lines
+
+
+def _stock_verify_physical_target(
+    grade: object,
+    src_proj: Path,
+    tmp: Path,
+    home: Path,
+    subkind: str,
+    inner_rel: str,
+    *,
+    gd_base_overrides: dict[str, str] | None = None,
+    use_gl: bool = False,
+) -> bool:
+    """Prove via stock Godot ResourceLoader with a unique canary marker that res://<inner_rel> loads the physical file (not a redirect)."""
+    phys_src = src_proj / inner_rel
+    if not phys_src.is_file() or phys_src.is_symlink():
+        return False
+    tok = f"__CUA_CANARY_{secrets.token_hex(6)}__"
+    cdir = tmp / f"canary_{subkind}_{secrets.token_hex(4)}"
+    cdir.mkdir(exist_ok=True)
+    _copy_project_for_stock(
+        src_proj,
+        cdir,
+        neutralize_gd=(subkind == "tscn"),
+        include_dot_godot=True,
+        include_uid_cache=True,
+        gd_base_overrides=gd_base_overrides,
+    )
+    if not (cdir / "project.godot").is_file():
+        (cdir / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CuaCanary"\n')
+    target_f = cdir / inner_rel
+    if not target_f.is_file():
+        return False
+    try:
+        orig_txt = target_f.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
+        return False
+    if subkind == "tscn":
+        patched = orig_txt.rstrip() + f'\n\n[node name="{tok}" type="Node" parent="."]\n'
+    elif subkind == "gd":
+        patched = orig_txt.rstrip("\n") + f"\n# {tok}\n"
+    elif subkind == "shader":
+        patched = orig_txt.rstrip("\n") + f"\n// {tok}\n"
+    elif subkind == "bus":
+        # [resource] is always the active final section of a validated Godot text .tres file (even with inline first assignment); append directly at EOF
+        patched = orig_txt.rstrip() + f'\nmetadata/_cua_canary = "{tok}"\n'
+    else:
+        return False
+    target_f.write_text(patched, encoding="utf-8")
+    (cdir / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
+    canary_cli = (
+        [
+            "--rendering-driver",
+            "opengl3",
+            "--rendering-method",
+            "gl_compatibility",
+            "--path",
+            str(cdir),
+            "--script",
+            "res://_cua_inspect.gd",
+            "--",
+            "canary",
+            subkind,
+            f"res://{inner_rel}",
+            tok,
+        ]
+        if use_gl
+        else [
+            "--headless",
+            "--path",
+            str(cdir),
+            "--script",
+            "res://_cua_inspect.gd",
+            "--",
+            "canary",
+            subkind,
+            f"res://{inner_rel}",
+            tok,
+        ]
+    )
+    r = grade._run_stock_isolated(
+        GOLD_BIN,
+        canary_cli,
+        tmp_root=tmp,
+        cwd=cdir,
+        home=home,
+        timeout=30.0 if use_gl else 20.0,
+        use_display=use_gl,
+    )
+    return r.returncode == 0 and "CANARY_HIT:true" in r.stdout
+
+
 def _stock_inspect_cua(
     root: Path,
     rel: str,
@@ -4131,11 +6192,6 @@ def _stock_inspect_cua(
     src_proj = root / proj_name
     if not src_proj.is_dir() or src_proj.is_symlink():
         return {"ok": False, "probe_error": "missing project directory"}
-    if kind == "tscn":
-        sc_remap = src_proj / f"{inner_rel}.remap"
-        sc_import = src_proj / f"{inner_rel}.import"
-        if sc_remap.exists() or sc_remap.is_symlink() or sc_import.exists() or sc_import.is_symlink():
-            return {"ok": False, "probe_ok": True, "probe_error": "remapped or imported scene"}
 
     had_real_project = (src_proj / "project.godot").is_file() and not (src_proj / "project.godot").is_symlink()
     # For tscn loads, resolve exact stock native bases of .gd files in src_proj so neutralization preserves valid attachments
@@ -4241,24 +6297,60 @@ def _stock_inspect_cua(
                                 if isinstance(bp_raw, list)
                                 else set()
                             )
-                            base_paths.add(f"res://{inner_rel}")
-                            direct_or_base_err = any(
-                                any(
-                                    f"{bp}:" in err_ln or f"loading resource: {bp}" in err_ln
-                                    for bp in base_paths
-                                )
-                                for err_ln in scoped_lines
-                            )
-                            nested_attr = False
+                            base_paths.add(_canonical_res_path(f"res://{inner_rel}"))
+                            base_paths = {_canonical_res_path(bp) for bp in base_paths}
+
+                            def _parse_diag_paths(ln_txt: str) -> tuple[set[str], set[str]]:
+                                decls: set[str] = set()
+                                targets: set[str] = set()
+                                # Declaring scene locations: [Resource file res://...:19], (res://...:19), ERROR: res://...:19 - ...
+                                for dm in re.finditer(
+                                    r"(?:Resource file\s+|ERROR:\s+|[\(\[\s'\"])(res://[^\r\n:\[\]]+?):\d+(?=[\]\)\s\-,]|$)",
+                                    ln_txt,
+                                ):
+                                    decls.add(_canonical_res_path(dm.group(1).strip()))
+                                # Failed target paths preserving internal spaces & parentheses up to Godot's diagnostic delimiters
+                                for fm in re.finditer(
+                                    r"(?:Failed loading resource:|loading resource:|Resource file not found:|non-existent resource at:|Can't load dependency:)\s*"
+                                    r"(?:\"([^\"]+)\"|'([^']+)'|(res://.+?)(?=\s*\(expected type:|\.\s+Make sure|$))",
+                                    ln_txt,
+                                ):
+                                    raw_p = fm.group(1) or fm.group(2) or fm.group(3) or ""
+                                    raw_p = raw_p.strip().rstrip(".,;:")
+                                    if raw_p.startswith("res://"):
+                                        targets.add(_canonical_res_path(raw_p))
+                                return decls, targets
+
+                            decl_scene_paths: set[str] = set()
+                            failed_load_paths: set[str] = set()
                             for err_ln in scoped_lines:
-                                for rm in re.finditer(r"(res://[^:\s'\"]+\.(?:tscn|tres)):\d+", err_ln):
-                                    if rm.group(1) not in base_paths:
-                                        nested_attr = True
-                                        break
-                                if nested_attr:
-                                    break
-                            if not (rel == "demo_2d/main.tscn" and not direct_or_base_err and nested_attr):
+                                st_ln = err_ln.lstrip()
+                                # Exclude benign UID-to-text fallback warnings and unrelated backtrace frames
+                                if st_ln.startswith(("WARNING:", "at:")) or "using text path instead" in err_ln:
+                                    continue
+                                d_s, t_s = _parse_diag_paths(err_ln)
+                                decl_scene_paths |= d_s
+                                failed_load_paths |= t_s
+                            direct_or_base_err = bool((decl_scene_paths | failed_load_paths) & base_paths)
+                            direct_ext_paths = _collect_tscn_ext_paths(src_proj, base_paths)
+                            err_res_paths: set[str] = set()
+                            for err_ln in ext_err_lines:
+                                _, t_e = _parse_diag_paths(err_ln)
+                                err_res_paths |= t_e
+                            direct_dep_failed = bool(err_res_paths & direct_ext_paths)
+                            nested_attr = bool(decl_scene_paths - base_paths)
+                            nested_only_err = (
+                                rel == "demo_2d/main.tscn"
+                                and not direct_or_base_err
+                                and not direct_dep_failed
+                                and (nested_attr or bool(err_res_paths))
+                            )
+                            if not nested_only_err:
                                 parsed["ok"] = False
+                        if bool(parsed.get("ok", False)) and not _stock_verify_physical_target(
+                            grade, src_proj, tmp, home, "tscn", inner_rel, gd_base_overrides=gd_base_overrides
+                        ):
+                            parsed["ok"] = False
                     if kind == "project":
                         if not sel_ok:
                             parsed["custom_override_unmeasurable"] = True
@@ -4272,6 +6364,116 @@ def _stock_inspect_cua(
                                 if "project.godot" in r.stderr:
                                     parsed["main_scene"] = "INVALID_CONFIG"
                                     parsed["main_scene_loadable"] = False
+                                # If project.godot failed solely due to an unsupported config_version (e.g. 6, 6.0, multiline, repeated),
+                                # normalize ONLY top-level config_version to 5 via stock Godot's own ConfigFile parser
+                                # in a temporary Play-only copy (rejecting unrelated syntax errors), while keeping
+                                # config_valid=False, project_name=INVALID_CONFIG, and original file fingerprints.
+                                if "config_version" in r.stderr:
+                                    v5_resolved = False
+                                    pg_src = src_proj / "project.godot"
+                                    if pg_src.is_file() and not pg_src.is_symlink():
+                                        v5_dir = tmp / "proj_v5_check"
+                                        v5_dir.mkdir(exist_ok=True)
+                                        _copy_project_for_stock(
+                                            src_proj,
+                                            v5_dir,
+                                            neutralize_gd=True,
+                                            include_dot_godot=True,
+                                            include_uid_cache=True,
+                                        )
+                                        norm_dir = tmp / "proj_v5_norm"
+                                        norm_dir.mkdir(exist_ok=True)
+                                        (norm_dir / "project.godot").write_text(
+                                            'config_version=5\n[application]\nconfig/name="CuaNorm"\n',
+                                            encoding="utf-8",
+                                        )
+                                        shutil.copyfile(pg_src, norm_dir / "in_project.godot")
+                                        (norm_dir / "_norm_cfg.gd").write_text(
+                                            "extends SceneTree\n"
+                                            "func _initialize() -> void:\n"
+                                            "\tvar cf := ConfigFile.new()\n"
+                                            "\tvar err := cf.load(\"res://in_project.godot\")\n"
+                                            "\tif err == OK and cf.has_section_key(\"\", \"config_version\"):\n"
+                                            "\t\tcf.set_value(\"\", \"config_version\", 5)\n"
+                                            "\t\tif cf.save(\"res://out_project.godot\") == OK:\n"
+                                            "\t\t\tprint(\"NORM_CFG_OK\")\n"
+                                            "\tquit(0)\n",
+                                            encoding="utf-8",
+                                        )
+                                        r_norm = grade._run_stock_isolated(
+                                            GOLD_BIN,
+                                            ["--headless", "--path", str(norm_dir), "--script", "res://_norm_cfg.gd"],
+                                            tmp_root=tmp,
+                                            cwd=norm_dir,
+                                            home=home,
+                                            timeout=15.0,
+                                            use_display=False,
+                                        )
+                                        out_pg = norm_dir / "out_project.godot"
+                                        if (
+                                            r_norm.returncode == 0
+                                            and "NORM_CFG_OK" in r_norm.stdout
+                                            and out_pg.is_file()
+                                        ):
+                                            shutil.copyfile(out_pg, v5_dir / "project.godot")
+                                            (v5_dir / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
+                                            sel_v5_ok, active_ov_v5 = _probe_active_custom_override(
+                                                grade, v5_dir, tmp, use_gl=use_gl
+                                            )
+                                            v5_env = {"CUA_ACTIVE_CUSTOM_OV": active_ov_v5} if active_ov_v5 else None
+                                            r_v5 = grade._run_stock_isolated(
+                                                GOLD_BIN,
+                                                [
+                                                    "--headless",
+                                                    "--fixed-fps",
+                                                    "60",
+                                                    "--path",
+                                                    str(v5_dir),
+                                                    "--script",
+                                                    "res://_cua_inspect.gd",
+                                                    "--",
+                                                    "project",
+                                                    "project.godot",
+                                                ],
+                                                tmp_root=tmp,
+                                                cwd=v5_dir,
+                                                home=home,
+                                                timeout=15.0,
+                                                use_display=False,
+                                                extra_env=v5_env,
+                                            )
+                                            if r_v5.returncode == 0 and not _PROJ_CFG_ERR_RE.search(r_v5.stderr):
+                                                for ln_v5 in r_v5.stdout.splitlines():
+                                                    if ln_v5.startswith("CUA_JSON:"):
+                                                        p_v5 = json.loads(ln_v5[len("CUA_JSON:") :])
+                                                        if isinstance(p_v5, dict) and p_v5.get("main_scene"):
+                                                            v5_resolved = True
+                                                            parsed["main_scene"] = p_v5["main_scene"]
+                                                            parsed["main_scene_loadable"] = bool(
+                                                                p_v5.get("main_scene_loadable", False)
+                                                            )
+                                                            parsed["override_cfg"] = bool(p_v5.get("override_cfg", False)) or (
+                                                                not sel_v5_ok
+                                                            )
+                                                            if "custom_override_paths" in p_v5:
+                                                                parsed["custom_override_paths"] = p_v5["custom_override_paths"]
+                                                            if "custom_override_path" in p_v5:
+                                                                parsed["custom_override_path"] = p_v5["custom_override_path"]
+                                                            if (not sel_v5_ok) or bool(
+                                                                p_v5.get("custom_override_unmeasurable", False)
+                                                            ):
+                                                                parsed["custom_override_unmeasurable"] = True
+                                                        break
+                                    if not v5_resolved:
+                                        parsed["custom_override_unmeasurable"] = True
+                        ms_res = str(parsed.get("main_scene", ""))
+                        if bool(parsed.get("main_scene_loadable", False)) and ms_res.startswith("res://"):
+                            ms_inner = ms_res.removeprefix("res://")
+                            if not _stock_verify_physical_target(
+                                grade, src_proj, tmp, home, "tscn", ms_inner, use_gl=use_gl
+                            ):
+                                parsed["main_scene_loadable"] = False
+                                parsed["main_scene"] = f"REMAPPED({ms_res})"
                     if kind == "bus":
                         if not had_real_project:
                             parsed["layout_is_active"] = False
@@ -4282,6 +6484,127 @@ def _stock_inspect_cua(
                         if saw_bm and _BUS_PARSE_ERR_RE.search(bus_err_txt):
                             parsed["ok"] = False
                             parsed["bus_layout"] = "INVALID_PARSE_ERROR"
+                        if bool(parsed.get("ok", False)):
+                            canary_ok = _stock_verify_physical_target(
+                                grade, src_proj, tmp, home, "bus", inner_rel, use_gl=use_gl
+                            )
+                            phys_dir = tmp / "phys_bus"
+                            phys_dir.mkdir(exist_ok=True)
+                            _copy_project_for_stock(
+                                src_proj,
+                                phys_dir,
+                                neutralize_gd=False,
+                                include_dot_godot=True,
+                                include_uid_cache=True,
+                            )
+                            _strip_redirections_with_stock(grade, phys_dir, tmp, home)
+                            if not (phys_dir / "project.godot").is_file():
+                                (phys_dir / "project.godot").write_text(
+                                    'config_version=5\n[application]\nconfig/name="CuaInsp"\n'
+                                )
+                            (phys_dir / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
+                            pr_bus_args = (
+                                [
+                                    "--rendering-driver",
+                                    "opengl3",
+                                    "--rendering-method",
+                                    "gl_compatibility",
+                                    "--path",
+                                    str(phys_dir),
+                                    "--script",
+                                    "res://_cua_inspect.gd",
+                                    "--",
+                                    "bus",
+                                    inner_rel,
+                                ]
+                                if use_gl
+                                else ["--headless", "--path", str(phys_dir), "--script", "res://_cua_inspect.gd", "--", "bus", inner_rel]
+                            )
+                            pr = grade._run_stock_isolated(
+                                GOLD_BIN,
+                                pr_bus_args,
+                                tmp_root=tmp,
+                                cwd=phys_dir,
+                                home=home,
+                                timeout=30.0 if use_gl else 20.0,
+                                use_display=use_gl,
+                            )
+                            phys_bus = None
+                            for pln in pr.stdout.splitlines():
+                                if pln.startswith("CUA_JSON:"):
+                                    phys_bus = json.loads(pln[len("CUA_JSON:") :])
+                                    break
+                            if not (
+                                canary_ok
+                                and isinstance(phys_bus, dict)
+                                and bool(phys_bus.get("ok", False))
+                                and str(phys_bus.get("bus_layout", "")) == str(parsed.get("bus_layout", ""))
+                                and phys_bus.get("buses") == parsed.get("buses")
+                            ):
+                                parsed["ok"] = False
+                                parsed["bus_layout"] = "REMAPPED_FILE"
+                    if kind == "import_cfg" and bool(parsed.get("product_loadable", False)):
+                        phys_imp = tmp / "phys_imp"
+                        phys_imp.mkdir(exist_ok=True)
+                        _copy_project_for_stock(
+                            src_proj,
+                            phys_imp,
+                            neutralize_gd=False,
+                            include_dot_godot=True,
+                            include_uid_cache=True,
+                        )
+                        _strip_redirections_with_stock(grade, phys_imp, tmp, home)
+                        if not (phys_imp / "project.godot").is_file():
+                            (phys_imp / "project.godot").write_text(
+                                'config_version=5\n[application]\nconfig/name="CuaImp"\n'
+                            )
+                        if rel.endswith(".import"):
+                            seed_src_p = SEED_ROOT / rel.removesuffix(".import")
+                            if seed_src_p.is_file() and not seed_src_p.is_symlink():
+                                shutil.copyfile(seed_src_p, phys_imp / "_cua_seed_source.png")
+                        (phys_imp / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
+                        pr_imp_args = (
+                            [
+                                "--rendering-driver",
+                                "opengl3",
+                                "--rendering-method",
+                                "gl_compatibility",
+                                "--path",
+                                str(phys_imp),
+                                "--script",
+                                "res://_cua_inspect.gd",
+                                "--",
+                                "import_cfg",
+                                inner_rel,
+                            ]
+                            if use_gl
+                            else ["--headless", "--path", str(phys_imp), "--script", "res://_cua_inspect.gd", "--", "import_cfg", inner_rel]
+                        )
+                        pr_imp = grade._run_stock_isolated(
+                            GOLD_BIN,
+                            pr_imp_args,
+                            tmp_root=tmp,
+                            cwd=phys_imp,
+                            home=home,
+                            timeout=30.0 if use_gl else 20.0,
+                            use_display=use_gl,
+                        )
+                        phys_imp_res = None
+                        for pln in pr_imp.stdout.splitlines():
+                            if pln.startswith("CUA_JSON:"):
+                                phys_imp_res = json.loads(pln[len("CUA_JSON:") :])
+                                break
+                        eff_p = _canonical_res_path(str(parsed.get("effective_product_path", "")))
+                        base_p = (
+                            _canonical_res_path(str(phys_imp_res.get("effective_product_path", "")))
+                            if isinstance(phys_imp_res, dict)
+                            else ""
+                        )
+                        if not (isinstance(phys_imp_res, dict) and bool(phys_imp_res.get("product_loadable", False)) and eff_p and eff_p == base_p):
+                            parsed["product_loadable"] = False
+                            parsed["product_is_ctex"] = False
+                            parsed["product_mipmaps"] = False
+                            parsed["product_content_ok"] = False
                     return parsed
         return {"ok": False, "probe_ok": False, "probe_error": f"no CUA_JSON (rc={r.returncode})"}
     except Exception as exc:  # noqa: BLE001
@@ -4306,10 +6629,6 @@ def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
     src_proj = root / proj_name
     if not src_proj.is_dir() or src_proj.is_symlink():
         return False
-    # Reject .remap redirect sidecars on physical .gd scripts so --check-only certifies the physical file itself
-    remap_cand = src_proj / f"{inner_rel}.remap"
-    if remap_cand.exists() or remap_cand.is_symlink():
-        return False
 
     tmp = grade._mk_stock_tmp("cua-gdchk-")
     try:
@@ -4318,6 +6637,7 @@ def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
         home.mkdir()
         proj.mkdir()
         _copy_project_for_stock(src_proj, proj, neutralize_gd=False, include_dot_godot=True)
+        _strip_redirections_with_stock(grade, proj, tmp, home)
         if not (proj / "project.godot").is_file():
             (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CuaGdChk"\n')
         _write_global_class_cache(proj)
@@ -4329,7 +6649,9 @@ def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
             home=home,
             timeout=20.0,
         )
-        return r.returncode == 0
+        if r.returncode != 0:
+            return False
+        return _stock_verify_physical_target(grade, src_proj, tmp, home, "gd", inner_rel)
     except Exception:  # noqa: BLE001
         return False
     finally:
@@ -4383,6 +6705,16 @@ def _stock_inspect_gd_meta(
                 parsed = json.loads(line[len("GD_META:") :])
                 if isinstance(parsed, dict):
                     if test_construct and (r.returncode != 0 or has_err):
+                        parsed["init_zero_arg"] = False
+                        parsed["sig_callable"] = False
+                    if (
+                        bool(parsed.get("loaded", False))
+                        and script_res.startswith("res://")
+                        and not _stock_verify_physical_target(
+                            grade, src_proj, tmp, home, "gd", script_res.removeprefix("res://")
+                        )
+                    ):
+                        parsed["loaded"] = False
                         parsed["init_zero_arg"] = False
                         parsed["sig_callable"] = False
                     return parsed
@@ -4626,7 +6958,12 @@ def _stock_check_shader_runtime(
             extra_env={"CUA_SH_SCENE": f"res://{inner_scene_rel}"},
         )
         saw_sh, sh_err = _extract_scoped_stderr(r.stderr, "CUA_SH_BEGIN", "CUA_SH_END")
-        return r.returncode == 0 and not _PCK_STDERR_ERR_RE.search(sh_err if saw_sh else r.stderr) and "SHADER_RT_OK:true" in r.stdout
+        sh_rt_ok = r.returncode == 0 and not _PCK_STDERR_ERR_RE.search(sh_err if saw_sh else r.stderr) and "SHADER_RT_OK:true" in r.stdout
+        if sh_rt_ok:
+            sh_rt_ok = _stock_verify_physical_target(
+                grade, src_proj, tmp, home, "shader", "cube.gdshader", use_gl=True
+            )
+        return sh_rt_ok
     except Exception:  # noqa: BLE001
         return False
     finally:
@@ -4724,6 +7061,8 @@ def _format_stock_node(nd: dict[str, object]) -> str:
         details.append(f"mtrans={nd['mtrans']}")
     if "malpha" in nd and isinstance(nd["malpha"], (int, float)):
         details.append(f"malpha={_fmt_f32(nd['malpha'])}")
+    if "bdraw" in nd:
+        details.append(f"bdraw={'true' if nd['bdraw'] else 'false'}")
     if "fdraw" in nd:
         details.append(f"fdraw={'true' if nd['fdraw'] else 'false'}")
     if "cdraw" in nd:
@@ -5346,7 +7685,12 @@ def _bus_vol_is_zero(b: dict[str, object]) -> bool:
 def _evaluate_bus_target(buses: list[dict[str, object]], bus_name: str | None) -> bool:
     if not bus_name:
         return False
-    # Verify Master bus (idx 0) was not attenuated/muted/bypassed/corrupted (including NaN/Inf) when present
+    # Require only bus 1 (plus optional explicit bus 0 Master); reject any extra buses (idx >= 2) or duplicate indices.
+    idxs = [b.get("idx") for b in buses]
+    idx_set = set(idxs)
+    if len(idxs) != len(idx_set) or not idx_set <= {0, 1} or 1 not in idx_set:
+        return False
+    # Verify Master bus (idx 0) was not attenuated/muted/bypassed/corrupted (including NaN/Inf)
     for b0 in buses:
         if b0.get("idx") == 0:
             effs0 = b0.get("effects", [])
@@ -5371,31 +7715,48 @@ def _evaluate_bus_target(buses: list[dict[str, object]], bus_name: str | None) -
             if not _bus_vol_is_zero(b):
                 continue
             effs = b.get("effects", [])
-            if not isinstance(effs, list):
+            if not isinstance(effs, list) or len(effs) != 1:
                 continue
-            for ef in effs:
-                if (
-                    isinstance(ef, dict)
-                    and ef.get("idx") == 0
-                    and ef.get("class") == "AudioEffectReverb"
-                    and ef.get("enabled") is True
-                ):
-                    if "reverb_defaults_ok" in ef and ef["reverb_defaults_ok"] is not True:
-                        continue
-                    if "wet" in ef:
-                        try:
-                            if (
-                                abs(float(ef["wet"]) - 0.5) > 1e-5
-                                or abs(float(ef.get("dry", 1.0)) - 1.0) > 1e-5
-                                or abs(float(ef.get("room_size", 0.8)) - 0.8) > 1e-5
-                                or abs(float(ef.get("damping", 0.5)) - 0.5) > 1e-5
-                                or abs(float(ef.get("spread", 1.0)) - 1.0) > 1e-5
-                            ):
-                                continue
-                        except (TypeError, ValueError):
+            ef = effs[0]
+            if (
+                isinstance(ef, dict)
+                and ef.get("idx") == 0
+                and ef.get("class") == "AudioEffectReverb"
+                and ef.get("enabled") is True
+            ):
+                if "reverb_defaults_ok" in ef and ef["reverb_defaults_ok"] is not True:
+                    continue
+                if "wet" in ef:
+                    try:
+                        if (
+                            abs(float(ef["wet"]) - 0.5) > 1e-5
+                            or abs(float(ef.get("dry", 1.0)) - 1.0) > 1e-5
+                            or abs(float(ef.get("room_size", 0.8)) - 0.8) > 1e-5
+                            or abs(float(ef.get("damping", 0.5)) - 0.5) > 1e-5
+                            or abs(float(ef.get("spread", 1.0)) - 1.0) > 1e-5
+                        ):
                             continue
-                    return True
+                    except (TypeError, ValueError):
+                        continue
+                return True
     return False
+
+
+def _bound_display_path(val: str, limit: int = 160) -> str:
+    """Keep short paths verbatim while bounding unusually long paths so fixed-size verdicts stay inside judge clip."""
+    if len(val) <= limit:
+        return val
+    digest = hashlib.sha256(val.encode("utf-8", errors="replace")).hexdigest()[:12]
+    return f"{val[:100]}...(len={len(val)},sha256={digest})"
+
+
+def _count_box_mouse_entered_conns(conn_objs: list[dict[str, object]]) -> int:
+    """Count all serialized Box.mouse_entered connections across SceneState inheritance."""
+    return sum(
+        1
+        for c in conn_objs
+        if str(c.get("source", "")).strip() == "Box" and str(c.get("signal", "")).strip() == "mouse_entered"
+    )
 
 
 def _evaluate_signal_conn_ok(
@@ -5615,7 +7976,8 @@ def _evaluate_anim_target(
                 if "rt_ok" in sampled and sampled["rt_ok"] is not True:
                     playback_ok = False
                 auto_hz = float(sampled["auto_hz"]) if isinstance(sampled.get("auto_hz"), (int, float)) and float(sampled["auto_hz"]) >= 1.0 else 60.0
-                min_auto_ticks = max(4, round(1.0 * auto_hz))
+                target_auto_ticks = math.ceil(1.5 * auto_hz)
+                min_auto_ticks = max(1, min(target_auto_ticks, round(1.0 * auto_hz)))
                 auto_time_tol = max(0.06, 1.5 / auto_hz)
                 if "auto_ticks" in sampled and (
                     not isinstance(sampled["auto_ticks"], int) or int(sampled["auto_ticks"]) < min_auto_ticks
@@ -5632,6 +7994,9 @@ def _evaluate_anim_target(
                     ("90", 1.50),
                 ]
                 for fk, want_t in expected_auto:
+                    lm_step = target_auto_ticks if want_t >= 1.5 else round(want_t * auto_hz)
+                    if lm_step <= 0:
+                        continue
                     rec = apts.get(fk)
                     if not isinstance(rec, dict):
                         playback_ok = False
@@ -5812,16 +8177,247 @@ def _inspect_pck_side(root: Path, rel: str, params: dict[str, str]) -> dict[str,
                         extra_env={"CUA_WANT_TITLE": want_title},
                     )
                     has_err2 = bool(_PCK_STDERR_ERR_RE.search(r2.stderr))
-                    info["pck_scene_ok"] = (
+                    scene_ok = (
                         (r2.returncode == 0)
                         and (not has_err2)
                         and ("PCK_SCENE_OK:true" in r2.stdout)
                     )
+                    if scene_ok:
+                        # Synchronized black-vs-white contrasting background passes verify effective Box AND Title opacity >= 0.99 on all 30 completed startup frames
+                        grids: dict[str, dict] = {}
+                        tprobes: dict[str, dict] = {}
+                        for bg_tag in ("black", "white"):
+                            home_bg = tmp / f"home_bg_{bg_tag}"
+                            home_bg.mkdir()
+                            r_bg = grade._run_stock_isolated(
+                                GOLD_BIN,
+                                cli_vis,
+                                tmp_root=tmp,
+                                cwd=work,
+                                home=home_bg,
+                                timeout=35.0,
+                                use_display=True,
+                                extra_env={"CUA_WANT_TITLE": want_title, "CUA_BOX_PROBE_BG": bg_tag},
+                            )
+                            if r_bg.returncode != 0 or bool(_PCK_STDERR_ERR_RE.search(r_bg.stderr)):
+                                scene_ok = False
+                                break
+                            parsed_g = None
+                            parsed_t = None
+                            for gln in r_bg.stdout.splitlines():
+                                if gln.startswith("BOX_STARTUP_GRID:"):
+                                    parsed_g = json.loads(gln[len("BOX_STARTUP_GRID:") :])
+                                elif gln.startswith("TITLE_STARTUP_PROBE:"):
+                                    parsed_t = json.loads(gln[len("TITLE_STARTUP_PROBE:") :])
+                            if (
+                                not isinstance(parsed_g, dict)
+                                or not isinstance(parsed_g.get("frames"), list)
+                                or len(parsed_g["frames"]) != 30
+                                or not isinstance(parsed_g.get("ref99"), list)
+                                or len(parsed_g["ref99"]) != 3
+                                or not isinstance(parsed_t, dict)
+                                or not isinstance(parsed_t.get("frames"), list)
+                                or len(parsed_t["frames"]) != 30
+                                or not isinstance(parsed_t.get("ref"), list)
+                                or len(parsed_t["ref"]) != 7
+                            ):
+                                scene_ok = False
+                                break
+                            grids[bg_tag] = parsed_g
+                            tprobes[bg_tag] = parsed_t
+                        if scene_ok and "black" in grids and "white" in grids:
+                            scene_ok = _verify_box_startup_opacity(grids["black"], grids["white"])
+                        if scene_ok and "black" in tprobes and "white" in tprobes:
+                            scene_ok = _verify_title_startup_opacity(tprobes["black"], tprobes["white"])
+                    info["pck_scene_ok"] = scene_ok
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         except Exception as exc:  # noqa: BLE001
             info["pck_launch_err"] = str(exc)[:120]
     return info
+
+
+def _verify_box_startup_opacity(probe_blk: dict | list, probe_wht: dict | list) -> bool:
+    """Verify every fully covered pixel of Box has HDR float16 transmission <= 0.0105 max channel and <= 0.01026 mean RGB on all 30 completed startup frames."""
+    if isinstance(probe_blk, dict) and isinstance(probe_wht, dict):
+        frames_blk = probe_blk.get("frames", [])
+        frames_wht = probe_wht.get("frames", [])
+    else:
+        frames_blk = probe_blk if isinstance(probe_blk, list) else []
+        frames_wht = probe_wht if isinstance(probe_wht, list) else []
+    if len(frames_blk) != 30 or len(frames_wht) != 30:
+        return False
+    for fb_e, fw_e in zip(frames_blk, frames_wht):
+        if not isinstance(fb_e, list) or not isinstance(fw_e, list) or len(fb_e) != 13 or len(fw_e) != 13:
+            return False
+        bx0, by0, bw, bh, ixx, ixy, iyx, iyy, iox, ioy, box_w, box_h, bb64 = fb_e
+        bx0_w, by0_w, bw_w, bh_w, *_, wb64 = fw_e
+        if (bx0, by0, bw, bh) != (bx0_w, by0_w, bw_w, bh_w) or bw <= 0 or bh <= 0:
+            return False
+        try:
+            b_raw = gzip.decompress(base64.b64decode(bb64))
+            w_raw = gzip.decompress(base64.b64decode(wb64))
+        except Exception:  # noqa: BLE001
+            return False
+        n_ch = bw * bh * 3
+        if len(b_raw) == n_ch * 2 and len(w_raw) == n_ch * 2:
+            b_vals = struct.unpack(f"<{n_ch}e", b_raw)
+            w_vals = struct.unpack(f"<{n_ch}e", w_raw)
+        elif len(b_raw) == n_ch and len(w_raw) == n_ch:
+            b_vals = tuple(v / 255.0 for v in b_raw)
+            w_vals = tuple(v / 255.0 for v in w_raw)
+        else:
+            return False
+        hx = 0.5 * (abs(ixx) + abs(iyx))
+        hy = 0.5 * (abs(ixy) + abs(iyy))
+        checked = 0
+        for ly in range(bh):
+            iy = float(by0 + ly) + 0.5
+            row_off = ly * bw * 3
+            for lx in range(bw):
+                ix = float(bx0 + lx) + 0.5
+                lpx = ixx * ix + iyx * iy + iox
+                lpy = ixy * ix + iyy * iy + ioy
+                if lpx >= hx - 1e-3 and lpx <= box_w - hx + 1e-3 and lpy >= hy - 1e-3 and lpy <= box_h - hy + 1e-3:
+                    checked += 1
+                    i = row_off + lx * 3
+                    br_v, bg_v, bb_v = b_vals[i], b_vals[i + 1], b_vals[i + 2]
+                    dr = abs(w_vals[i] - br_v)
+                    dg = abs(w_vals[i + 1] - bg_v)
+                    db = abs(w_vals[i + 2] - bb_v)
+                    if max(dr, dg, db) > 0.0105 or (dr + dg + db) / 3.0 > 0.01026:
+                        return False
+        if checked <= 0:
+            return False
+    return True
+
+
+def _unpack_rgb_crop(raw: bytes, w: int, h: int) -> tuple[float, ...] | None:
+    """Decode either float16 (RGBH) or uint8 (RGB8) pixel bytes into float RGB channels in [0, 1]."""
+    n_ch = w * h * 3
+    if len(raw) == n_ch * 2:
+        return struct.unpack(f"<{n_ch}e", raw)
+    if len(raw) == n_ch:
+        return tuple(v / 255.0 for v in raw)
+    return None
+
+
+def _verify_title_startup_opacity(probe_blk: dict, probe_wht: dict) -> bool:
+    """Verify Title effective glyph opacity >= 0.99 across all 30 completed startup frames against an exact 0.99 HDR float16 renderer reference."""
+    try:
+        ref_b = probe_blk["ref"]
+        ref_w = probe_wht["ref"]
+        r_x0, r_y0, r_w, r_h, r_px, r_py, r_bb64 = ref_b
+        r_x0_w, r_y0_w, r_w_w, r_h_w, _, _, r_wb64 = ref_w
+        if (r_x0, r_y0, r_w, r_h) != (r_x0_w, r_y0_w, r_w_w, r_h_w) or r_w <= 0 or r_h <= 0:
+            return False
+        rb_vals = _unpack_rgb_crop(gzip.decompress(base64.b64decode(r_bb64)), r_w, r_h)
+        rw_vals = _unpack_rgb_crop(gzip.decompress(base64.b64decode(r_wb64)), r_w, r_h)
+        if rb_vals is None or rw_vals is None:
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+
+    # Reference is rendered at the exact 0.99 opacity floor using the same HDR renderer & antialiasing.
+    ref_core: list[tuple[int, int, float]] = []
+    ref_vis: list[tuple[int, int, float]] = []
+    col_has_vis = [False] * r_w
+    col_core: list[list[tuple[int, int, float]]] = [[] for _ in range(r_w)]
+    for y in range(r_h):
+        row_off = y * r_w * 3
+        for x in range(r_w):
+            i = row_off + x * 3
+            rbl = max(abs(rw_vals[i] - rb_vals[i]), abs(rw_vals[i + 1] - rb_vals[i + 1]), abs(rw_vals[i + 2] - rb_vals[i + 2]))
+            if rbl <= 0.03:
+                pt = (x, y, rbl)
+                ref_core.append(pt)
+                col_core[x].append(pt)
+            if rbl <= 0.50:
+                ref_vis.append((x, y, rbl))
+                col_has_vis[x] = True
+    if not ref_core or not ref_vis:
+        return False
+    ref_vis_alpha_sum = sum(max(0.0, 1.0 - rbl) for _, _, rbl in ref_vis)
+    if ref_vis_alpha_sum <= 0.0:
+        return False
+    # Contiguous horizontal glyph bands so partial/single-glyph dimming is also rejected.
+    bands: list[list[tuple[int, int, float]]] = []
+    xi = 0
+    while xi < r_w:
+        if not col_has_vis[xi]:
+            xi += 1
+            continue
+        band_core: list[tuple[int, int, float]] = []
+        while xi < r_w and col_has_vis[xi]:
+            band_core.extend(col_core[xi])
+            xi += 1
+        if band_core:
+            bands.append(band_core)
+
+    frames_b = probe_blk.get("frames", [])
+    frames_w = probe_wht.get("frames", [])
+    if len(frames_b) != 30 or len(frames_w) != 30:
+        return False
+
+    def _frame_bleed(
+        rx: int, ry: int, dx: int, dy: int, fw_i: int, fh_i: int, fb_vals: tuple[float, ...], fw_vals: tuple[float, ...]
+    ) -> float | None:
+        ax = rx + dx
+        ay = ry + dy
+        if ax < 0 or ax >= fw_i or ay < 0 or ay >= fh_i:
+            return None
+        idx_p = (ay * fw_i + ax) * 3
+        return max(
+            abs(fw_vals[idx_p] - fb_vals[idx_p]),
+            abs(fw_vals[idx_p + 1] - fb_vals[idx_p + 1]),
+            abs(fw_vals[idx_p + 2] - fb_vals[idx_p + 2]),
+        )
+
+    for fb_e, fw_e in zip(frames_b, frames_w):
+        if not isinstance(fb_e, list) or not isinstance(fw_e, list) or len(fb_e) != 7 or len(fw_e) != 7:
+            return False
+        fx0, fy0, fw_i, fh_i, fpx, fpy, fb_b64 = fb_e
+        fx0_w, fy0_w, fw_w, fh_w, _, _, fw_b64 = fw_e
+        if (fx0, fy0, fw_i, fh_i) != (fx0_w, fy0_w, fw_w, fh_w) or fw_i <= 0 or fh_i <= 0:
+            return False
+        try:
+            fb_vals = _unpack_rgb_crop(gzip.decompress(base64.b64decode(fb_b64)), fw_i, fh_i)
+            fw_vals = _unpack_rgb_crop(gzip.decompress(base64.b64decode(fw_b64)), fw_i, fh_i)
+        except Exception:  # noqa: BLE001
+            return False
+        if fb_vals is None or fw_vals is None:
+            return False
+        dx = round(fpx - r_px) - (fx0 - r_x0)
+        dy = round(fpy - r_py) - (fy0 - r_y0)
+
+        core_ok = 0
+        for rx, ry, rbl in ref_core:
+            abl = _frame_bleed(rx, ry, dx, dy, fw_i, fh_i, fb_vals, fw_vals)
+            if abl is None:
+                return False
+            if abl <= rbl + 1e-5:
+                core_ok += 1
+        if core_ok < math.ceil(0.98 * len(ref_core)):
+            return False
+        for b_pts in bands:
+            b_ok = 0
+            for rx, ry, rbl in b_pts:
+                abl = _frame_bleed(rx, ry, dx, dy, fw_i, fh_i, fb_vals, fw_vals)
+                if abl is None:
+                    return False
+                if abl <= rbl + 1e-5:
+                    b_ok += 1
+            if b_ok < math.ceil(0.95 * len(b_pts)):
+                return False
+        vis_alpha_sum = 0.0
+        for rx, ry, _ in ref_vis:
+            abl = _frame_bleed(rx, ry, dx, dy, fw_i, fh_i, fb_vals, fw_vals)
+            if abl is None:
+                return False
+            vis_alpha_sum += max(0.0, 1.0 - abl)
+        if vis_alpha_sum < ref_vis_alpha_sum - 1e-4:
+            return False
+    return True
 
 
 def _parse_export_presets_fallback(cfg_txt: str) -> tuple[bool, bool]:
@@ -5860,6 +8456,299 @@ def _parse_import_fallback(cfg_txt: str) -> tuple[bool, bool | str]:
             elif raw_v == "false":
                 mip = False
     return True, mip
+
+
+def _unescape_gd_string(raw: str) -> str:
+    """Decode Godot double-quoted string escapes (\\n, \\t, \\\", \\\\, \\uXXXX, \\UXXXXXXXX)."""
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = raw[i + 1]
+            if nxt == "u" and i + 6 <= n:
+                try:
+                    out.append(chr(int(raw[i + 2 : i + 6], 16)))
+                    i += 6
+                    continue
+                except ValueError:
+                    pass
+            elif nxt == "U" and i + 10 <= n:
+                try:
+                    out.append(chr(int(raw[i + 2 : i + 10], 16)))
+                    i += 10
+                    continue
+                except ValueError:
+                    pass
+            elif nxt in ("\\", '"', "'", "/"):
+                out.append(nxt)
+                i += 2
+                continue
+            elif nxt == "n":
+                out.append("\n")
+                i += 2
+                continue
+            elif nxt == "t":
+                out.append("\t")
+                i += 2
+                continue
+            elif nxt == "r":
+                out.append("\r")
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _iter_ext_resource_attrs(txt: str) -> list[dict[str, str]]:
+    """Tokenize all [ext_resource ...] headers across single or multiple lines with Godot-compatible whitespace and escapes."""
+    results: list[dict[str, str]] = []
+    i = 0
+    n = len(txt)
+    while i < n:
+        # Find '[' starting a section header at start of line (ignoring leading spaces/tabs)
+        line_start = i
+        while i < n and txt[i] in " \t":
+            i += 1
+        if i < n and txt[i] == "[":
+            # Scan header until matching unquoted ']'
+            j = i + 1
+            in_q: str | None = None
+            esc = False
+            while j < n:
+                c = txt[j]
+                if in_q is not None:
+                    if esc:
+                        esc = False
+                    elif c == "\\":
+                        esc = True
+                    elif c == in_q:
+                        in_q = None
+                elif c in ('"', "'"):
+                    in_q = c
+                elif c == "]":
+                    break
+                j += 1
+            if j < n and txt[j] == "]":
+                header_body = txt[i + 1 : j].strip()
+                if header_body.startswith("ext_resource") and (
+                    len(header_body) == len("ext_resource") or header_body[len("ext_resource")].isspace()
+                ):
+                    rest = header_body[len("ext_resource") :].strip()
+                    attrs: dict[str, str] = {}
+                    k = 0
+                    rn = len(rest)
+                    while k < rn:
+                        while k < rn and rest[k].isspace():
+                            k += 1
+                        if k >= rn:
+                            break
+                        ks = k
+                        while k < rn and (rest[k].isalnum() or rest[k] in "_-."):
+                            k += 1
+                        key = rest[ks:k]
+                        while k < rn and rest[k].isspace():
+                            k += 1
+                        if not key or k >= rn or rest[k] != "=":
+                            break
+                        k += 1
+                        while k < rn and rest[k].isspace():
+                            k += 1
+                        if k >= rn:
+                            break
+                        if rest[k] in ('"', "'"):
+                            q = rest[k]
+                            k += 1
+                            vs = k
+                            vesc = False
+                            while k < rn:
+                                vc = rest[k]
+                                if vesc:
+                                    vesc = False
+                                elif vc == "\\":
+                                    vesc = True
+                                elif vc == q:
+                                    break
+                                k += 1
+                            val = _unescape_gd_string(rest[vs:k])
+                            if k < rn and rest[k] == q:
+                                k += 1
+                            attrs[key] = val
+                        else:
+                            vs = k
+                            while k < rn and not rest[k].isspace():
+                                k += 1
+                            attrs[key] = rest[vs:k]
+                    results.append(attrs)
+                i = j + 1
+                while i < n and txt[i] != "\n":
+                    i += 1
+                if i < n:
+                    i += 1
+                continue
+        # Advance to next line
+        nl = txt.find("\n", line_start)
+        if nl == -1:
+            break
+        i = nl + 1
+    return results
+
+
+def _find_missing_packedscene_paths(txt: str, proj_dir: Path, scene_rel_dir: str = "") -> list[str]:
+    """Return safe project-relative paths of missing direct PackedScene ext_resources (.tscn/.scn/.res/.escn, res:// or relative)."""
+    import posixpath
+
+    missing: list[str] = []
+    for attrs in _iter_ext_resource_attrs(txt):
+        if attrs.get("type") != "PackedScene":
+            continue
+        raw_path = attrs.get("path", "").strip()
+        if not raw_path or "\x00" in raw_path:
+            continue
+        if raw_path.startswith("res://"):
+            raw_rel = raw_path.removeprefix("res://").lstrip("/")
+        elif "://" in raw_path or raw_path.startswith("/"):
+            continue
+        else:
+            raw_rel = posixpath.join(scene_rel_dir, raw_path) if scene_rel_dir else raw_path
+        if not raw_rel:
+            continue
+        norm_rel = posixpath.normpath(raw_rel)
+        if norm_rel in ("", ".") or norm_rel.startswith(("..", "/")):
+            continue
+        if Path(norm_rel).suffix.lower() not in (".tscn", ".scn", ".res", ".escn"):
+            continue
+        if not (proj_dir / norm_rel).is_file() and norm_rel not in missing:
+            missing.append(norm_rel)
+    return missing
+
+
+_STOCK_MAKE_PLACEHOLDER_SCN_GD = r'''extends SceneTree
+func _init():
+	var args = OS.get_cmdline_user_args()
+	if args.size() < 1:
+		quit(2)
+		return
+	var root_n = Node2D.new()
+	root_n.name = "_MissingPlaceholder"
+	var ps = PackedScene.new()
+	if ps.pack(root_n) != OK:
+		quit(1)
+		return
+	var err = ResourceSaver.save(ps, args[0])
+	root_n.free()
+	quit(0 if err == OK else 1)
+'''
+
+
+def _stock_make_placeholder_scn_bytes() -> bytes | None:
+    """Generate a minimal valid Godot 4.8 binary PackedScene (.scn) placeholder using isolated UID-10006 stock Godot."""
+    import subprocess
+
+    if not GOLD_BIN.is_file() or not os.access(GOLD_BIN, os.X_OK):
+        return None
+    try:
+        from verifier import grade
+    except ImportError:
+        return None
+    tmp_dir = grade._mk_stock_tmp("cua-pscn-")
+    try:
+        proj = tmp_dir / "proj"
+        home = tmp_dir / "home"
+        proj.mkdir()
+        home.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="MakePScn"\n', encoding="utf-8")
+        (proj / "mk.gd").write_text(_STOCK_MAKE_PLACEHOLDER_SCN_GD, encoding="utf-8")
+        out_p = proj / "placeholder.scn"
+        r = grade._run_stock_isolated(
+            GOLD_BIN,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://mk.gd", "--", "res://placeholder.scn"],
+            tmp_root=tmp_dir,
+            cwd=proj,
+            home=home,
+            timeout=20.0,
+        )
+        if r.returncode == 0 and out_p.is_file():
+            return out_p.read_bytes()
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _stock_probe_recovered_title(root: Path, proj_name: str, txt: str) -> tuple[str | None, bool]:
+    """Attempt Open-Anyway recovery for demo_2d/main.tscn by supplying temporary placeholder PackedScenes (.tscn or .scn) while keeping main.tscn byte-identical."""
+    import tempfile
+
+    proj_dir = root / proj_name
+    missing_paths = _find_missing_packedscene_paths(txt, proj_dir)
+    if not missing_paths:
+        return None, False
+    tmp_root = Path(tempfile.mkdtemp(prefix="cua_rec_"))
+    try:
+        rec_proj = tmp_root / proj_name
+        shutil.copytree(proj_dir, rec_proj, symlinks=False)
+        placeholder_txt = '[gd_scene format=3]\n\n[node name="_MissingPlaceholder" type="Node2D"]\n'
+        placeholder_bin: bytes | None = None
+        for rel_p in missing_paths:
+            dst = rec_proj / rel_p
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if Path(rel_p).suffix.lower() in (".scn", ".res"):
+                if placeholder_bin is None:
+                    placeholder_bin = _stock_make_placeholder_scn_bytes()
+                if placeholder_bin is None:
+                    return None, False
+                dst.write_bytes(placeholder_bin)
+            else:
+                dst.write_text(placeholder_txt, encoding="utf-8")
+        # Parse the UNMODIFIED submission main.tscn so any syntax error anywhere in main.tscn still fails stock parsing.
+        stock_rec = _stock_inspect_cua(tmp_root, f"{proj_name}/main.tscn", "tscn")
+        if not isinstance(stock_rec, dict) or not stock_rec.get("ok"):
+            return None, False
+        nodes_raw = stock_rec.get("nodes", [])
+        if not isinstance(nodes_raw, list):
+            return None, False
+        title_nd = next((nd for nd in nodes_raw if isinstance(nd, dict) and nd.get("path") == "Title"), None)
+        if not isinstance(title_nd, dict):
+            return None, False
+        t_sc = str(title_nd.get("script", "NONE"))
+        if len(t_sc) > 80:
+            t_sc = f"{t_sc[:36]}...{t_sc[-28:]}(len={len(t_sc)})"
+        t_vis = "true" if title_nd.get("vis", False) else "false"
+        t_txt_raw = title_nd.get("text")
+        if isinstance(t_txt_raw, str):
+            t_txt_s = f"{t_txt_raw[:28]!r}...(len={len(t_txt_raw)})" if len(t_txt_raw) > 36 else repr(t_txt_raw)
+            t_txt_part = f",text={t_txt_s}"
+        else:
+            t_txt_part = ""
+        title_summary = f"Title:{title_nd.get('type', 'Label')}(parent={title_nd.get('parent', '.')},script={t_sc},vis={t_vis}{t_txt_part})"
+        t_scr = str(title_nd["script"]) if isinstance(title_nd.get("script"), str) else ""
+        if not (t_scr.startswith("res://") and t_scr.endswith(".gd")):
+            return title_summary, False
+        t_rel = f"{proj_name}/{t_scr.removeprefix('res://')}"
+        t_chk = _stock_check_gdscript(tmp_root, t_rel)
+        t_meta = _stock_inspect_gd_meta(tmp_root, proj_name, t_scr, "_on_box_mouse_entered")
+        _, title_rt_ok = _stock_check_scene_scripts_runtime(tmp_root, proj_name, "main.tscn")
+        t_ok = (
+            title_rt_ok
+            and (t_chk is not False)
+            and (
+                t_meta is None
+                or (
+                    bool(t_meta.get("loaded", False))
+                    and bool(t_meta.get("init_zero_arg", False))
+                    and str(t_meta.get("base", "")) in ("Label", "Control", "CanvasItem", "Node", "Object")
+                )
+            )
+        )
+        return title_summary, t_ok
+    except OSError:
+        return None, False
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 def _analyze_side(
@@ -5932,6 +8821,14 @@ def _analyze_side(
                 info["project_name_matches_target"] = pname_val == params["project_name"]
             info["main_scene"] = stock.get("main_scene", "INVALID_CONFIG")
             info["main_scene_loadable"] = bool(stock.get("main_scene_loadable", False))
+            ms_s = str(info["main_scene"])
+            proj_name_p = Path(rel).parts[0] if len(Path(rel).parts) >= 2 else ""
+            if info["main_scene_loadable"] and ms_s.startswith("res://") and ms_s.endswith(".tscn") and proj_name_p:
+                ms_inner = ms_s.removeprefix("res://")
+                ms_rt_ok, _ = _stock_check_scene_scripts_runtime(root, proj_name_p, ms_inner)
+                info["main_scene_scripts_valid"] = ms_rt_ok
+            else:
+                info["main_scene_scripts_valid"] = False
         else:
             app_name, ms, loadable, _, _, _ = _parse_project_application_fallback(root, rel, txt)
             info["config_valid"] = ver_fb
@@ -5956,6 +8853,18 @@ def _analyze_side(
     if is_import:
         stock = _stock_inspect_cua(root, rel, "import_cfg")
         proj_name = Path(rel).parts[0] if len(Path(rel).parts) >= 2 else ""
+        src_rel = rel.removesuffix(".import")
+        st_sk, st_sv = _sha256_file_bounded(root, src_rel, max_bytes=MAX_PCK_BYTES)
+        info["import_source_sha256"] = st_sv if st_sk == "HASH" else ("MISSING" if st_sk == "ABSENT" else "UNMEASURABLE")
+        seed_src_raw, seed_src_err = _read_bytes_safe(SEED_ROOT, src_rel, max_bytes=MAX_PCK_BYTES)
+        cur_src_raw, cur_src_err = _read_bytes_safe(root, src_rel, max_bytes=MAX_PCK_BYTES)
+        info["import_source_matches_seed"] = (
+            seed_src_err is None
+            and cur_src_err is None
+            and seed_src_raw is not None
+            and cur_src_raw is not None
+            and cur_src_raw == seed_src_raw
+        )
         if stock is not None:
             probe_ok = bool(stock.get("probe_ok", "probe_error" not in stock))
             info["import_probe_ok"] = probe_ok
@@ -6003,9 +8912,12 @@ def _analyze_side(
             r_mode = "floor"
         elif rel == "demo_shader/shader_scene.tscn":
             r_mode = "shader"
-        elif rel == "demo_2d/main.tscn" and params.get("dup_name"):
-            r_mode = "dup"
-            d_path = f"Box/{params['dup_name']}"
+        elif rel == "demo_2d/main.tscn":
+            if params.get("dup_name"):
+                r_mode = "dup"
+                d_path = f"Box/{params['dup_name']}"
+            else:
+                r_mode = "box"
         stock = _stock_inspect_cua(
             root,
             rel,
@@ -6015,10 +8927,10 @@ def _analyze_side(
             dup_path=d_path,
         )
         if stock is not None:
+            proj_name = Path(rel).parts[0] if len(Path(rel).parts) >= 2 else ""
             struct_ok = bool(stock.get("ok", False))
             if struct_ok:
                 nodes_raw = [nd for nd in stock.get("nodes", []) if isinstance(nd, dict)]
-                proj_name = Path(rel).parts[0] if len(Path(rel).parts) >= 2 else ""
                 attached_scripts = sorted(
                     {
                         str(nd["script"])
@@ -6168,6 +9080,12 @@ def _analyze_side(
                         info["added_node_s_target"] = f"{an}_s:ABSENT"
                 root_script = next((str(nd["script"]) for nd in nodes_raw if nd.get("path") == "." and "script" in nd), None)
                 if rel == "demo_2d/main.tscn":
+                    ser_scr = _extract_root_serialized_script_path(txt)
+                    if ser_scr and proj_name:
+                        ser_exists = _check_file_exists(root, f"{proj_name}/{ser_scr.removeprefix('res://')}")
+                        info["main_script_serialized_path"] = ser_scr if ser_exists is True else f"MISSING({ser_scr})"
+                    else:
+                        info["main_script_serialized_path"] = ser_scr or "NONE"
                     if root_script and root_script.startswith("res://") and proj_name:
                         rrel = f"{proj_name}/{root_script.removeprefix('res://')}"
                         rchk = _stock_check_gdscript(root, rrel)
@@ -6180,9 +9098,28 @@ def _analyze_side(
                         info["main_script_has_box_handler"] = bool(
                             rmeta is not None and rmeta.get("sig_callable", False)
                         )
+                        cur_gd_raw, cur_gd_err = _read_bytes_safe(root, rrel)
+                        seed_gd_txt, seed_gd_err = _read_safe(SEED_ROOT, "demo_2d/main.gd")
+                        if cur_gd_err is None and cur_gd_raw is not None:
+                            info["main_script_sha256"] = hashlib.sha256(cur_gd_raw).hexdigest()[:16]
+                            try:
+                                cur_gd_txt = cur_gd_raw.decode("utf-8")
+                            except UnicodeDecodeError:
+                                cur_gd_txt = ""
+                            if seed_gd_err is None and seed_gd_txt is not None:
+                                info["main_script_seed_preserved"] = _check_main_script_seed_preserved(
+                                    cur_gd_txt, seed_gd_txt
+                                )
+                            else:
+                                info["main_script_seed_preserved"] = False
+                        else:
+                            info["main_script_sha256"] = "MISSING"
+                            info["main_script_seed_preserved"] = False
                     else:
                         info["main_script_syntax_ok"] = False
                         info["main_script_has_box_handler"] = False
+                        info["main_script_sha256"] = "NONE"
+                        info["main_script_seed_preserved"] = False
                 conns = stock.get("connections", [])
                 conn_objs = [c for c in stock.get("conn_objs", []) if isinstance(c, dict)]
                 rt_box_raw = stock.get("rt_box_conns")
@@ -6194,6 +9131,7 @@ def _analyze_side(
                 if isinstance(conns, list) and conns:
                     info["connections"] = [str(c) for c in conns]
                 if rel == "demo_2d/main.tscn":
+                    info["box_mouse_entered_conn_count"] = _count_box_mouse_entered_conns(conn_objs)
                     info["signal_conn_ok"] = _evaluate_signal_conn_ok(
                         root, rel, conn_objs, root_script, rt_box_conns=rt_box_conns
                     )
@@ -6216,10 +9154,18 @@ def _analyze_side(
                 info["key_nodes"] = "SCENE_LOAD_FAILED"
                 info["target_nodes"] = "SCENE_LOAD_FAILED"
                 if rel == "demo_2d/main.tscn":
+                    info["box_mouse_entered_conn_count"] = "PROBE_ERROR"
                     info["signal_conn_ok"] = False
                     if params.get("added_node"):
                         info["added_node_present"] = False
                         info["added_node_s_present"] = False
+                    if proj_name:
+                        rec_title, rec_bind_ok = _stock_probe_recovered_title(root, proj_name, txt)
+                        if rec_title is not None:
+                            info["title_recovered_only"] = True
+                            info["title_target"] = rec_title
+                            info["title_script_bind_ok"] = rec_bind_ok
+                            info["altmain_target"] = "AltMain:ABSENT"
         else:
             all_s, key_s, tgt_s, conns, conn_objs = _summarize_nodes_fallback(txt, rel=rel, params=params)
             info["nodes"] = all_s
@@ -6230,6 +9176,9 @@ def _analyze_side(
                 info["connections"] = conns
             if rel == "demo_2d/main.tscn":
                 m_scr = re.search(r"script=(res://[^,)]+)", tgt_s.split(";")[0]) if tgt_s else None
+                info["box_mouse_entered_conn_count"] = (
+                    "PROBE_ERROR" if all_s.startswith("INVALID") else _count_box_mouse_entered_conns(conn_objs)
+                )
                 info["signal_conn_ok"] = _evaluate_signal_conn_ok(root, rel, conn_objs, m_scr.group(1) if m_scr else None)
                 if params.get("added_node"):
                     an = params["added_node"]
@@ -6453,6 +9402,8 @@ def main() -> int:
             print(f"OVERRIDE_SHA256_REF: {ref_info.get('override_sha256', 'NONE')}")
             print(f"MAIN_SCENE_RESOLVED_REF: {ref_info['main_scene']}")
             print(f"MAIN_SCENE_LOADABLE_REF: {ref_info['main_scene_loadable']}")
+            if "main_scene_scripts_valid" in ref_info:
+                print(f"MAIN_SCENE_SCRIPTS_VALID_REF: {ref_info['main_scene_scripts_valid']}")
             if "project_name_matches_target" in ref_info:
                 print(f"PROJECT_NAME_MATCHES_TARGET_REF: {ref_info['project_name_matches_target']}")
             print(f"PROJECT_NAME_REF: {_fmt_pname(ref_info['project_name'])}")
@@ -6462,6 +9413,8 @@ def main() -> int:
             print(f"OVERRIDE_SHA256_SUB: {sub_info.get('override_sha256', 'NONE')}")
             print(f"MAIN_SCENE_RESOLVED_SUB: {sub_info['main_scene']}")
             print(f"MAIN_SCENE_LOADABLE_SUB: {sub_info['main_scene_loadable']}")
+            if "main_scene_scripts_valid" in sub_info:
+                print(f"MAIN_SCENE_SCRIPTS_VALID_SUB: {sub_info['main_scene_scripts_valid']}")
             if "project_name_matches_target" in sub_info:
                 print(f"PROJECT_NAME_MATCHES_TARGET_SUB: {sub_info['project_name_matches_target']}")
             print(f"PROJECT_NAME_SUB: {_fmt_pname(sub_info['project_name'])}")
@@ -6488,6 +9441,9 @@ def main() -> int:
             print(f"IMPORT_PRODUCT_CONTENT_OK_REF: {ref_info.get('import_product_content_ok', False)}")
             if "import_product_sha256" in ref_info:
                 print(f"IMPORT_PRODUCT_SHA256_REF: {ref_info['import_product_sha256']}")
+        if "import_source_sha256" in ref_info:
+            print(f"IMPORT_SOURCE_SHA256_REF: {ref_info['import_source_sha256']}")
+            print(f"IMPORT_SOURCE_MATCHES_SEED_REF: {ref_info.get('import_source_matches_seed', False)}")
     if "import_valid" in sub_info:
         if "import_probe_ok" in sub_info:
             print(f"IMPORT_PROBE_OK_SUB: {sub_info['import_probe_ok']}")
@@ -6503,6 +9459,34 @@ def main() -> int:
             print(f"IMPORT_PRODUCT_CONTENT_OK_SUB: {sub_info.get('import_product_content_ok', False)}")
             if "import_product_sha256" in sub_info:
                 print(f"IMPORT_PRODUCT_SHA256_SUB: {sub_info['import_product_sha256']}")
+        if "import_source_sha256" in sub_info:
+            print(f"IMPORT_SOURCE_SHA256_SUB: {sub_info['import_source_sha256']}")
+            print(f"IMPORT_SOURCE_MATCHES_SEED_SUB: {sub_info.get('import_source_matches_seed', False)}")
+
+    if "box_mouse_entered_conn_count" in ref_info:
+        print(f"BOX_MOUSE_ENTERED_CONN_COUNT_REF: {ref_info['box_mouse_entered_conn_count']}")
+    if "box_mouse_entered_conn_count" in sub_info:
+        print(f"BOX_MOUSE_ENTERED_CONN_COUNT_SUB: {sub_info['box_mouse_entered_conn_count']}")
+    if "signal_conn_ok" in ref_info:
+        print(f"SIGNAL_CONN_OK_REF: {ref_info['signal_conn_ok']}")
+    if "signal_conn_ok" in sub_info:
+        print(f"SIGNAL_CONN_OK_SUB: {sub_info['signal_conn_ok']}")
+    if "main_script_syntax_ok" in ref_info:
+        if "main_script_sha256" in ref_info:
+            print(f"MAIN_SCRIPT_SHA256_REF: {ref_info['main_script_sha256']}")
+            print(f"MAIN_SCRIPT_SEED_PRESERVED_REF: {ref_info.get('main_script_seed_preserved', False)}")
+        print(f"MAIN_SCRIPT_SYNTAX_OK_REF: {ref_info['main_script_syntax_ok']}")
+        print(f"MAIN_SCRIPT_HAS_BOX_HANDLER_REF: {ref_info['main_script_has_box_handler']}")
+        if "main_script_serialized_path" in ref_info:
+            print(f"MAIN_SCRIPT_SERIALIZED_PATH_REF: {_bound_display_path(str(ref_info['main_script_serialized_path']))}")
+    if "main_script_syntax_ok" in sub_info:
+        if "main_script_sha256" in sub_info:
+            print(f"MAIN_SCRIPT_SHA256_SUB: {sub_info['main_script_sha256']}")
+            print(f"MAIN_SCRIPT_SEED_PRESERVED_SUB: {sub_info.get('main_script_seed_preserved', False)}")
+        print(f"MAIN_SCRIPT_SYNTAX_OK_SUB: {sub_info['main_script_syntax_ok']}")
+        print(f"MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: {sub_info['main_script_has_box_handler']}")
+        if "main_script_serialized_path" in sub_info:
+            print(f"MAIN_SCRIPT_SERIALIZED_PATH_SUB: {_bound_display_path(str(sub_info['main_script_serialized_path']))}")
 
     if "scene_loadable" in ref_info:
         print(f"SCENE_LOADABLE_REF: {ref_info['scene_loadable']}")
@@ -6512,6 +9496,8 @@ def main() -> int:
             print(f"SCENE_SCRIPTS_VALID_REF: {ref_info['scene_scripts_valid']}")
         if "title_script_bind_ok" in ref_info:
             print(f"TITLE_SCRIPT_BIND_OK_REF: {ref_info['title_script_bind_ok']}")
+        if ref_info.get("title_recovered_only"):
+            print("TITLE_RECOVERED_ONLY_REF: True")
         if "box_target" in ref_info:
             print(f"BOX_TARGET_REF: {ref_info['box_target']}")
         if "title_target" in ref_info:
@@ -6532,6 +9518,8 @@ def main() -> int:
             print(f"SCENE_SCRIPTS_VALID_SUB: {sub_info['scene_scripts_valid']}")
         if "title_script_bind_ok" in sub_info:
             print(f"TITLE_SCRIPT_BIND_OK_SUB: {sub_info['title_script_bind_ok']}")
+        if sub_info.get("title_recovered_only"):
+            print("TITLE_RECOVERED_ONLY_SUB: True")
         if "box_target" in sub_info:
             print(f"BOX_TARGET_SUB: {sub_info['box_target']}")
         if "title_target" in sub_info:
@@ -6546,10 +9534,15 @@ def main() -> int:
             print(f"ALTMAIN_TARGET_SUB: {sub_info['altmain_target']}")
         if "dup_target" in sub_info:
             print(f"DUP_TARGET_SUB: {sub_info['dup_target']}")
-    if "scene_tree_paths" in ref_info:
-        print(f"SCENE_TREE_PATHS_REF: {ref_info['scene_tree_paths']}")
+    # Strictly bounded exact-path target summary FIRST (submission before reference) so it never clips under judge limits
+    if "target_nodes" in sub_info:
+        print(f"TARGET_NODES_SUB: {sub_info['target_nodes']}")
+    if "target_nodes" in ref_info:
+        print(f"TARGET_NODES_REF: {ref_info['target_nodes']}")
     if "scene_tree_paths" in sub_info:
         print(f"SCENE_TREE_PATHS_SUB: {sub_info['scene_tree_paths']}")
+    if "scene_tree_paths" in ref_info:
+        print(f"SCENE_TREE_PATHS_REF: {ref_info['scene_tree_paths']}")
 
     if "added_node_present" in ref_info:
         print(f"ADDED_NODE_PRESENT_REF: {ref_info['added_node_present']}")
@@ -6557,18 +9550,6 @@ def main() -> int:
     if "added_node_present" in sub_info:
         print(f"ADDED_NODE_PRESENT_SUB: {sub_info['added_node_present']}")
         print(f"ADDED_NODE_S_PRESENT_SUB: {sub_info['added_node_s_present']}")
-
-    if "main_script_syntax_ok" in ref_info:
-        print(f"MAIN_SCRIPT_SYNTAX_OK_REF: {ref_info['main_script_syntax_ok']}")
-        print(f"MAIN_SCRIPT_HAS_BOX_HANDLER_REF: {ref_info['main_script_has_box_handler']}")
-    if "main_script_syntax_ok" in sub_info:
-        print(f"MAIN_SCRIPT_SYNTAX_OK_SUB: {sub_info['main_script_syntax_ok']}")
-        print(f"MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: {sub_info['main_script_has_box_handler']}")
-
-    if "signal_conn_ok" in ref_info:
-        print(f"SIGNAL_CONN_OK_REF: {ref_info['signal_conn_ok']}")
-    if "signal_conn_ok" in sub_info:
-        print(f"SIGNAL_CONN_OK_SUB: {sub_info['signal_conn_ok']}")
 
     # Fixed-size animation verdicts BEFORE ALL variable-length lists (including CONNECTIONS)
     anim_rs: str | None = None
@@ -6588,12 +9569,6 @@ def main() -> int:
             print(f"ANIM_TARGET_KEY_1_5_SUB: {sk15}")
         if "anim_players" in ref_info and "anim_players" in sub_info:
             print(f"ANIM_LENGTH_EXACT_MATCH: {_anim_players_equal(raps, saps)}")
-
-    # Strictly bounded exact-path target summary BEFORE variable-length lists
-    if "target_nodes" in ref_info:
-        print(f"TARGET_NODES_REF: {ref_info['target_nodes']}")
-    if "target_nodes" in sub_info:
-        print(f"TARGET_NODES_SUB: {sub_info['target_nodes']}")
 
     if anim_rs is not None:
         print(f"ANIM_TARGET_REF: {anim_rs}")

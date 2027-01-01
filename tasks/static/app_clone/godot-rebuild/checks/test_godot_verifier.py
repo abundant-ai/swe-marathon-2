@@ -379,8 +379,8 @@ def test_collect_new_files_filters_audio_visual_and_uid(tmp_path: Path) -> None:
     (work / "auto.uid").write_text("uid://abc123\n")
     got_audio = grade._collect_new_files(work, set(), dest_a, family="audio_dsp", mode="movie_gl")
     got_vis = grade._collect_new_files(work, set(), dest_v, family="render_2d", mode="movie_gl")
-    assert list(got_audio.keys()) == ["frame.wav"]
-    assert list(got_vis.keys()) == ["frame00000000.png"]
+    assert sorted(got_audio.keys()) == ["frame.wav", "frame00000000.png"]
+    assert sorted(got_vis.keys()) == ["frame.wav", "frame00000000.png"]
 
 
 def test_source_llvm_wrapper_mangled_jolt_soname_and_strings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -822,7 +822,7 @@ def test_aud_extra_movie_frames_in_place_edits_and_user_outputs(monkeypatch: pyt
     usr_case = {"id": "c/usr", "family": "classdb_sweep", "mode": "cli", "files": {}, "args": []}
     spec_u = grade._run_gold_case(1, usr_case, g_usr, tmp_path, run_root, [], 0)
     assert isinstance(spec_u, grade.GoldSpec)
-    assert any(k == "file" and r[0] == "user://Case/bundle.scn" for k, r in spec_u.components)
+    assert any(k == "file" and r[0] == "user://bundle.scn" for k, r in spec_u.components)
     res_missing_u = grade._grade_sub_case(spec_u, s_usr, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
     assert res_missing_u["score"] < 1.0
 
@@ -905,6 +905,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     (sub_root / "demo_empty").mkdir(parents=True)
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
 
     # 1. Binary files rejected cleanly
     (ref_root / "demo_empty/bin.dat").write_bytes(b"\x00\x01\x02\x03")
@@ -1144,6 +1145,7 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     (sub_root / "p").mkdir(parents=True)
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
 
     # 3a. Orphaned AnimationLibrary, duplicate length override, named library, scientific notation + inline comment
     base_anim = (
@@ -1337,6 +1339,7 @@ def test_round6_glb_container_tscn_late_decl_compact_ws_strict_crlf_and_inspect(
         (r / "p").mkdir(parents=True)
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
     monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
     monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
 
@@ -1486,6 +1489,7 @@ def test_round7_inspect_precision_targets_overrides_anim_and_gd_base(
     )
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
     monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
     monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
     monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
@@ -1599,6 +1603,7 @@ def test_round8_aud_header_attrs_xml_and_inspect_exact_paths(
     params_path.write_text(json.dumps({"bus_name": "FX_53", "added_node": "Tag_12", "dup_name": "Sub_34"}))
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
     monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
     monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
     monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
@@ -1729,6 +1734,7 @@ def test_round9_tres_array_ws_pck_validate_bom_signal_presets_and_import(
     params_path.write_text(json.dumps({"init_score": "42", "title_text": "Stage-123"}))
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
     monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
     monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
     monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
@@ -1879,6 +1885,7 @@ def test_round10_aud_and_cua_regressions(
     params_path.write_text(json.dumps({"init_score": "42", "script_val": "770", "title_text": "Stage-123"}))
     monkeypatch.setattr(mod, "REF_ROOT", ref_root)
     monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
     monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
     monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
     monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
@@ -2278,7 +2285,7 @@ def test_round10_aud_and_cua_regressions(
     assert "cdraw=true" in mod._format_stock_node({"name": "Cube", "type": "MeshInstance3D", "parent": ".", "cdraw": True})
     assert "SHADER_RT_OK:" in mod._CUA_CHECK_SHADER_RT_GD
     assert "TITLE_SCRIPT_RT:" in mod._CUA_CHECK_SCENE_SCRIPTS_GD
-    assert "has_remap" in mod._CUA_CHECK_SIGNAL_GD
+    assert "_stock_verify_physical_target" in (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
     assert "speed_scale" in mod._CUA_CHECK_ANIM_RT_GD
     al_dir = tmp_path / "al_proj"
     al_dir.mkdir()
@@ -2311,7 +2318,7 @@ def test_r22_audit_nav_and_cua_regressions(tmp_path: Path) -> None:
     # 1. AUD-BUILD-PIPE-EOF: no short 10s post-EOF timeout in test_build.py
     build_src = (TASK / "tests/verifier/checks/test_build.py").read_text(encoding="utf-8")
     assert "proc.wait(timeout=10)" not in build_src
-    assert "rc = proc.wait()" in build_src
+    assert "rc = proc.wait(timeout=eff_build_timeout)" in build_src
 
     # 2. AUD-XML-UNSUPPORTED-CODEC: compare_xml catches LookupError and ValueError cleanly (never aborts)
     from verifier.compare import compare_xml
@@ -2360,8 +2367,8 @@ def test_r22_audit_nav_and_cua_regressions(tmp_path: Path) -> None:
     assert "CUA_BUS_LOAD_BEGIN" in mod._CUA_STOCK_INSPECT_GD
     assert "_has_translation_remap" in mod._CUA_STOCK_INSPECT_GD
     assert "sc_empty" in mod._CUA_STOCK_INSPECT_GD
-    assert 'FileAccess.file_exists(exp_sc + ".import")' in mod._CUA_STOCK_INSPECT_GD
-    assert 'if rks == "path":' in mod._CUA_STOCK_INSPECT_GD
+    assert 'kind == "canary"' in mod._CUA_STOCK_INSPECT_GD
+    assert "_stock_verify_physical_target" in insp_src
     assert "CUA_ANIM_MODE" in mod._CUA_CHECK_ANIM_RT_GD
     assert "CUA_SIG_BEGIN" in mod._CUA_CHECK_RUNTIME_SIGNAL_GD
     assert "CUA_SH_SCENE" in mod._CUA_CHECK_SHADER_RT_GD
@@ -2996,3 +3003,1548 @@ def test_r27_rscc_normals_tangents_cli_and_cua_regressions(tmp_path: Path) -> No
     }
     ap_r5 = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": base_smp}}}
     assert mod._evaluate_anim_target(ap_r5, "slide_1")[2] is True
+
+    # Low physics rates (1 Hz, 2 Hz, 3 Hz) must also pass when automatic ticks match the clock
+    smp_3hz = dict(base_smp)
+    smp_3hz["auto_hz"] = 3.0
+    smp_3hz["auto_ticks"] = 5
+    smp_3hz["auto_pts"] = {
+        "15": {"cur": 1.0 / 3.0, "pos": [120.0, 60.0]},
+        "30": {"cur": 2.0 / 3.0, "pos": [200.0, 60.0]},
+        "60": {"cur": 1.0, "pos": [280.0, 60.0]},
+        "90": {"cur": 5.0 / 3.0, "pos": [200.0, 60.0]},
+    }
+    ap_r3 = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": smp_3hz}}}
+    assert mod._evaluate_anim_target(ap_r3, "slide_1")[2] is True
+
+
+def test_r28_gltf_accessor_schema_and_inspect_helpers(tmp_path: Path) -> None:
+    """Validate glTF accessor normalized/min/max schema rules, UNKNOWN parent symlinks, and CUA13 script helpers."""
+    import importlib.util
+    import struct
+
+    from verifier import grade
+
+    # 1. glTF accessor schema: valid control vs normalized FLOAT vs out-of-range uint8 min/max
+    pos_bytes = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    idx_bytes = struct.pack("<3B", 0, 1, 2) + b"\x00"
+    bin_blob = pos_bytes + idx_bytes
+    base_doc = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(bin_blob)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_bytes)},
+            {"buffer": 0, "byteOffset": len(pos_bytes), "byteLength": 3},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [1.0, 1.0, 0.0],
+            },
+            {
+                "bufferView": 1,
+                "componentType": 5121,
+                "count": 3,
+                "type": "SCALAR",
+                "min": [0],
+                "max": [2],
+            },
+        ],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+    }
+    assert grade._validate_gltf_document(base_doc, base_dir=None, bin_chunk=bin_blob) is True
+
+    import copy
+
+    bad_norm = copy.deepcopy(base_doc)
+    bad_norm["accessors"][0]["normalized"] = True
+    assert grade._validate_gltf_document(bad_norm, base_dir=None, bin_chunk=bin_blob) is False
+
+    bad_bounds = copy.deepcopy(base_doc)
+    bad_bounds["accessors"][1]["min"] = [-1]
+    bad_bounds["accessors"][1]["max"] = [99999]
+    assert grade._validate_gltf_document(bad_bounds, base_dir=None, bin_chunk=bin_blob) is False
+
+    bad_mismatch = copy.deepcopy(base_doc)
+    bad_mismatch["accessors"][1]["max"] = [5]
+    assert grade._validate_gltf_document(bad_mismatch, base_dir=None, bin_chunk=bin_blob) is False
+
+    no_opt_bounds = copy.deepcopy(base_doc)
+    del no_opt_bounds["accessors"][1]["min"]
+    del no_opt_bounds["accessors"][1]["max"]
+    assert grade._validate_gltf_document(no_opt_bounds, base_dir=None, bin_chunk=bin_blob) is True
+
+    # 2. _check_file_exists returns UNKNOWN on parent symlink traversal instead of False
+    spec = importlib.util.spec_from_file_location("cua_inspect_r28", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    (real_dir / "first_scene.tscn").write_text("[gd_scene format=3]\n", encoding="utf-8")
+    root = tmp_path / "sub"
+    root.mkdir()
+    (root / "demo_empty").symlink_to(real_dir)
+    assert mod._check_file_exists(root, "demo_empty/first_scene.tscn") == "UNKNOWN"
+    (root / "clean_empty").mkdir()
+    assert mod._check_file_exists(root, "clean_empty/first_scene.tscn") is False
+
+    # 3. Serialized script path and seed preservation helpers
+    tscn_stale = (
+        '[gd_scene load_steps=2 format=3]\n'
+        '[ext_resource type="Script" uid="uid://abc" path="res://main.gd" id="1"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        'script = ExtResource("1")\n'
+    )
+    assert mod._extract_root_serialized_script_path(tscn_stale) == "res://main.gd"
+    seed_gd = 'extends Node2D\n\nconst SCORE_VALUE := 46\n\nfunc _ready() -> void:\n\tprint("SCORE=%d" % SCORE_VALUE)\n'
+    good_gd = seed_gd + "\nfunc _on_box_mouse_entered() -> void:\n\tpass\n"
+    erased_gd = "extends Node2D\n\nfunc _on_box_mouse_entered() -> void:\n\tpass\n"
+    changed_gd = seed_gd.replace("46", "47") + "\nfunc _on_box_mouse_entered() -> void:\n\tpass\n"
+    assert mod._check_main_script_seed_preserved(good_gd, seed_gd) is True
+    assert mod._check_main_script_seed_preserved(erased_gd, seed_gd) is False
+    assert mod._check_main_script_seed_preserved(changed_gd, seed_gd) is False
+
+
+def test_r29_audit_coverage_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-29 fixes for all 22 Round-28 must_fix items and 2 audit warnings."""
+    import copy
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-ANIMATION-CURVE-SAMPLING: dense 60fps-aligned common animation sampling grid
+    assert "clampi(int(round(a.length * 60.0)), 30, 120)" in grade._STOCK_INSPECT_GD
+
+    # 2. AUD-GLTF-TIME-BOUNDS: animations[].samplers[].input requires both min and max
+    t_bytes = struct.pack("<3f", 0.0, 0.5, 1.0)
+    v_bytes = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0)
+    anim_bin = t_bytes + v_bytes
+    anim_doc = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(anim_bin)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(t_bytes)},
+            {"buffer": 0, "byteOffset": len(t_bytes), "byteLength": len(v_bytes)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+        ],
+        "nodes": [{"name": "N0"}],
+        "animations": [
+            {
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+            }
+        ],
+    }
+    assert grade._validate_gltf_document(anim_doc, base_dir=None, bin_chunk=anim_bin) is True
+    for drop_k in ("min", "max"):
+        bad_anim = copy.deepcopy(anim_doc)
+        del bad_anim["accessors"][0][drop_k]
+        assert grade._validate_gltf_document(bad_anim, base_dir=None, bin_chunk=anim_bin) is False
+
+    # 3. AUD-DIAGNOSTIC-PATH-PARITY: absolute work_dir path in diagnostic lines canonicalizes to res://
+    wd = "/tmp/work_abs_test"
+    gold_err = "SCRIPT ERROR: Parse Error: Unexpected token\n   at: GDScript::reload (res://bad.gd:2)\n"
+    sub_err = f"SCRIPT ERROR: Parse Error: Unexpected token\n   at: GDScript::reload ({wd}/bad.gd:2)\n"
+    assert compare.mask_terminal(gold_err, wd) == compare.mask_terminal(sub_err, wd)
+    assert "res://bad.gd:2" in compare.mask_terminal(sub_err, wd)
+
+    # 4. AUD-INTEGER-FLOAT-TOLERANCE: integer gold requires exact Decimal equality even vs float/exponent sub
+    assert compare.compare_text("MARSHALLS -987654321012 42", "MARSHALLS -987654321012 42")
+    assert not compare.compare_text("MARSHALLS -987654321012", "MARSHALLS -987654324224.0")
+    assert not compare.compare_text("MARSHALLS -987654321012", "MARSHALLS -9.8765432e11")
+    assert not compare.compare_text("count=1000000", "count=1000000.1", rel_tol=1e-4, abs_tol=1e-4)
+    # Exact decimal representation of the same integer is permitted only when mathematically equal
+    assert compare.compare_text("val=42", "val=42.0")
+
+    # 5. AUD-DOC-XML-DEPTH: deeply nested XML (>256) returns False cleanly without RecursionError
+    deep_xml = tmp_path / "deep.xml"
+    good_xml = tmp_path / "good.xml"
+    good_xml.write_bytes(b'<?xml version="1.0" encoding="UTF-8" ?><class name="A"/>\n')
+    deep_xml.write_bytes(b'<?xml version="1.0" encoding="UTF-8" ?>' + b"<a>" * 500 + b"</a>" * 500)
+    assert compare.compare_xml(good_xml, good_xml) is True
+    assert compare.compare_xml(good_xml, deep_xml) is False
+    assert compare.compare_xml(deep_xml, deep_xml) is False
+
+    # 6. AUD-TEXT-FILE-TERMINAL-MASK: .txt file comparison preserves engine-like lines (no terminal noise stripping)
+    txt_a = tmp_path / "out_a.txt"
+    txt_b = tmp_path / "out_b.txt"
+    txt_a.write_text("HEADER\nGodot Engine v4.8.stable - test\n   at: foo (res://a.gd:1)\n", encoding="utf-8")
+    txt_b.write_text("HEADER\n", encoding="utf-8")
+    assert compare.compare_file(txt_a, txt_a) is True
+    assert compare.compare_file(txt_a, txt_b) is False
+
+    # 7. Coverage cases present in cases.json
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    cids = {c["id"] for c in cases_data}
+    assert "gui_controls/input_gui_vs_unhandled_world" in cids
+    assert "scene/pause_process_modes" in cids
+
+    # 8. CUA inspect.py Round-29 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r29", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    insp_src = (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+
+    # 8a. _check_main_script_seed_preserved rejects split/duplicated seed statements, accepts clean handler
+    seed_gd = 'extends Node2D\n\nconst SCORE_VALUE := 46\n\nfunc _ready() -> void:\n\tprint("SCORE=%d" % SCORE_VALUE)\n'
+    split_gd = (
+        'extends Node2D\n\nconst SCORE_VALUE := 46\n\nfunc _ready() -> void:\n\tpass\n\n'
+        'func _on_box_mouse_entered() -> void:\n\tprint("SCORE=%d" % SCORE_VALUE)\n'
+    )
+    twice_gd = seed_gd + '\tprint("SCORE=%d" % SCORE_VALUE)\n\nfunc _on_box_mouse_entered() -> void:\n\tpass\n'
+    body_gd = seed_gd + '\nfunc _on_box_mouse_entered() -> void:\n\tprint("hovered")\n\tvar x := 1\n'
+    assert mod._check_main_script_seed_preserved(body_gd, seed_gd) is True
+    assert mod._check_main_script_seed_preserved(split_gd, seed_gd) is False
+    assert mod._check_main_script_seed_preserved(twice_gd, seed_gd) is False
+
+    # 8b. Canary, isolated SubViewport, viewport band check, startup vis, box occlusion, and top_level clip checks
+    assert 'kind == "canary"' in mod._CUA_STOCK_INSPECT_GD
+    assert "_stock_verify_physical_target" in insp_src
+    assert "sv3.own_world_3d = true" in mod._CUA_STOCK_INSPECT_GD
+    assert "dup_bands_ok" in mod._CUA_STOCK_INSPECT_GD
+    assert "_startup_vis_ok" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "max_row_miss" in mod._CUA_STOCK_INSPECT_GD
+    assert "max_tile_miss" in mod._CUA_STOCK_INSPECT_GD
+    clip_fn = mod._CUA_CHECK_PCK_SCENE_GD.split("func _has_clip_children_on_chain")[1].split("func _has_hidden_canvas_layer")[0]
+    assert "top_level" not in clip_fn
+
+
+def test_r30_audit_coverage_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-30 fixes for all 18 Round-29 must_fix items."""
+    import copy
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-DIAGNOSTIC-PATH-PARITY: numbered GDScript backtrace frames normalize work_dir to res://
+    wd = "/tmp/work_bt_test"
+    gold_bt = "SCRIPT ERROR: Invalid get index '5'\n   (0) test (res://scripts/runtime/errors/array_bad_index.gd:3)\n"
+    sub_bt = f"SCRIPT ERROR: Invalid get index '5'\n   (0) test ({wd}/scripts/runtime/errors/array_bad_index.gd:3)\n"
+    assert compare.mask_terminal(gold_bt, wd) == compare.mask_terminal(sub_bt, wd)
+    assert "(0) test (res://scripts/runtime/errors/array_bad_index.gd:3)" in compare.mask_terminal(sub_bt, wd)
+
+    # 2. AUD-GLTF-SAMPLER-ORDER: reject duplicate, descending, and negative key times; accept nonuniform increasing
+    def _mk_anim_doc(times_seq: tuple[float, ...]) -> tuple[dict, bytes]:
+        tb = struct.pack(f"<{len(times_seq)}f", *times_seq)
+        vb = struct.pack(f"<{3 * len(times_seq)}f", *[float(i) for i in range(3 * len(times_seq))])
+        blob = tb + vb
+        doc = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": len(blob)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(tb)},
+                {"buffer": 0, "byteOffset": len(tb), "byteLength": len(vb)},
+            ],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": len(times_seq),
+                    "type": "SCALAR",
+                    "min": [min(times_seq)],
+                    "max": [max(times_seq)],
+                },
+                {"bufferView": 1, "componentType": 5126, "count": len(times_seq), "type": "VEC3"},
+            ],
+            "nodes": [{"name": "N0"}],
+            "animations": [
+                {
+                    "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}],
+                    "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                }
+            ],
+        }
+        return doc, blob
+
+    for good_t in ((0.0, 0.5, 1.0), (0.0, 0.15, 0.85, 1.0)):
+        d_ok, b_ok = _mk_anim_doc(good_t)
+        assert grade._validate_gltf_document(d_ok, base_dir=None, bin_chunk=b_ok) is True
+    for bad_t in ((0.0, 0.5, 0.5, 1.0), (0.0, 0.75, 0.25, 1.0), (-0.1, 0.5, 1.0)):
+        d_bad, b_bad = _mk_anim_doc(bad_t)
+        assert grade._validate_gltf_document(d_bad, base_dir=None, bin_chunk=b_bad) is False
+
+    # 3. Coverage cases present in cases.json
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    cids = {c["id"] for c in cases_data}
+    assert "gui_controls/input_action_edges" in cids
+    assert "render_2d/camera2d_pan_zoom_hud" in cids
+    assert "scene/async_coroutine_resumption" in cids
+
+    # 4. CUA inspect.py Round-30 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r30", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 4a. cua13/serialized-path-whitespace: leading spaces, tabs, multiline headers, and numeric IDs
+    for variant in (
+        '[gd_scene format=3]\n[ ext_resource type="Script" path="res://logic_90.gd" id="1" ]\n[ node name="Main" type="Node2D" ]\nscript = ExtResource( "1" )\n',
+        '[gd_scene format=3]\n[\text_resource\ttype="Script"\tpath="res://logic_90.gd"\tid=1]\n[node name="Main" type="Node2D"]\nscript = ExtResource(1)\n',
+        '[gd_scene format=3]\n[ext_resource\n  type="Script"\n  path="res://logic_90.gd"\n  id="scr_1"\n]\n[node name="Main" type="Node2D"]\nscript = ExtResource("scr_1")\n',
+    ):
+        assert mod._extract_root_serialized_script_path(variant) == "res://logic_90.gd"
+
+    # 4b. Structural assertions for vertical occlusion, floor lit/shadow, bus metadata canary, and 30-frame clip check
+    assert "max_col_miss" in mod._CUA_STOCK_INSPECT_GD
+    assert "_floor_lit_and_shadow_match" in mod._CUA_STOCK_INSPECT_GD
+    assert 'get_meta("_cua_canary"' in mod._CUA_STOCK_INSPECT_GD
+    assert "if _draw_frames >= 30:" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "_startup_title_crops" in mod._CUA_CHECK_PCK_SCENE_GD
+    _ = (copy, tmp_path)
+
+
+def test_r31_audit_coverage_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-31 fixes for all 15 Round-30 must_fix items."""
+    import copy
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-DIAGNOSTIC-PATH-PARITY: bracketed [0] frames + CLI missing-script & invalid-path relative parity
+    wd = "/tmp/work_r31"
+    gold_bt = "SCRIPT ERROR: Invalid get index\n   [0] test (res://scripts/runtime/errors/array_bad_index.gd:3)\n"
+    sub_bt = f"SCRIPT ERROR: Invalid get index\n   [0] test ({wd}/scripts/runtime/errors/array_bad_index.gd:3)\n"
+    assert compare.mask_terminal(gold_bt, wd) == compare.mask_terminal(sub_bt, wd)
+    assert "[0] test (res://scripts/runtime/errors/array_bad_index.gd:3)" in compare.mask_terminal(sub_bt, wd)
+    assert compare.mask_terminal("ERROR: Can't load script: missing.gd", wd) == compare.mask_terminal(
+        f"ERROR: Can't load script: {wd}/missing.gd", wd
+    )
+    assert compare.mask_terminal('Error: Couldn\'t load project data at path "not_here".', wd) == compare.mask_terminal(
+        f'Error: Couldn\'t load project data at path "{wd}/not_here".', wd
+    )
+
+    # 2. AUD-DOCTOOL-OUTPUT-SET: doctool_native_class_xml uses collect_xml_tree="native_docs"
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    by_id = {c["id"]: c for c in cases_data}
+    c_doc = by_id["cli/doctool_native_class_xml"]
+    assert c_doc.get("collect_xml_tree") == "native_docs" and "collect_files" not in c_doc
+
+    # 3. AUD-GLTF-CHANNEL-SCHEMA: duplicate (node, path) channel & invalid interpolation rejected; omitted LINEAR accepted
+    tb = struct.pack("<3f", 0.0, 0.5, 1.0)
+    vb = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0)
+    blob = tb + vb
+    base_anim = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(blob)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(tb)},
+            {"buffer": 0, "byteOffset": len(tb), "byteLength": len(vb)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+        ],
+        "nodes": [{"name": "N0"}],
+        "animations": [
+            {
+                "samplers": [{"input": 0, "output": 1}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+            }
+        ],
+    }
+    assert grade._validate_gltf_document(base_anim, base_dir=None, bin_chunk=blob) is True
+    dup_ch = copy.deepcopy(base_anim)
+    dup_ch["animations"][0]["samplers"].append({"input": 0, "output": 1, "interpolation": "STEP"})
+    dup_ch["animations"][0]["channels"].append({"sampler": 1, "target": {"node": 0, "path": "translation"}})
+    assert grade._validate_gltf_document(dup_ch, base_dir=None, bin_chunk=blob) is False
+    for bad_interp in ("BEZIER", "linear", 1):
+        bi_doc = copy.deepcopy(base_anim)
+        bi_doc["animations"][0]["samplers"][0]["interpolation"] = bad_interp
+        assert grade._validate_gltf_document(bi_doc, base_dir=None, bin_chunk=blob) is False
+
+    # 4. AUD-GLTF-PRIMITIVE-TOPOLOGY: _dump_mesh includes surface_get_primitive_type & pt=%d
+    assert "surface_get_primitive_type" in grade._STOCK_INSPECT_GD
+    assert "pt=%d:tris=%d" in grade._STOCK_INSPECT_GD
+
+    # 5. animation/runtime-player-playback case present
+    assert "scene/animation_player_playback" in by_id
+
+    # 6. CUA inspect.py Round-31 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r31", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 6a. cua13 multiline script assignment & quoted key
+    sc_nl = (
+        '[gd_scene format=3]\n'
+        '[ext_resource type="Script" path="res://logic_26.gd" id="1"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        'script =\n  ExtResource("1")\n'
+    )
+    sc_qk = (
+        '[gd_scene format=3]\n'
+        '[ext_resource type="Script" path="res://logic_26.gd" id="1"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        '"script" = ExtResource("1")\n'
+    )
+    assert mod._extract_root_serialized_script_path(sc_nl) == "res://logic_26.gd"
+    assert mod._extract_root_serialized_script_path(sc_qk) == "res://logic_26.gd"
+
+    # 6b. cua06/cua09 custom override detection
+    pdir = tmp_path / "ov_proj"
+    pdir.mkdir()
+    (pdir / "project.godot").write_text(
+        'config_version=5\n[application]\nconfig/project_settings_override="res://local.cfg"\n', encoding="utf-8"
+    )
+    (pdir / "local.cfg").write_text(
+        '[internationalization]\nlocale/translation_remaps={"res://main.tscn": PackedStringArray("res://copy.tscn:en")}\n',
+        encoding="utf-8",
+    )
+    assert mod._project_has_redirections(pdir) is True
+    mod._strip_redirections_in_copy(pdir)
+    assert "translation_remaps" not in (pdir / "local.cfg").read_text(encoding="utf-8")
+
+    # 6c. Topological splitting gap + startup crop checks present
+    assert "has_split" in mod._CUA_STOCK_INSPECT_GD
+    assert "startup_crops_ok" in mod._CUA_CHECK_PCK_SCENE_GD
+
+
+def test_r32_audit_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-32 fixes for all 8 Round-31 must_fix items."""
+    import importlib.util
+
+    # 1. AUD-DIAGNOSTIC-PATH-PARITY: Invalid project path specified: stdout + project-relative frames/diagnostics
+    wd = "/work/slot_1"
+    assert compare.mask_terminal('Invalid project path specified: "not_here".', wd) == compare.mask_terminal(
+        f'Invalid project path specified: "{wd}/not_here".', wd
+    )
+    assert compare.mask_terminal('Invalid project path specified: "not_here".', wd) == compare.mask_terminal(
+        'Invalid project path specified: "res://not_here".', wd
+    )
+    assert compare.mask_terminal(
+        "   [0] test (res://scripts/runtime/errors/array_bad_index.gd:3)", wd
+    ) == compare.mask_terminal("   [0] test (scripts/runtime/errors/array_bad_index.gd:3)", wd)
+    assert compare.mask_terminal("   at: GDScript::reload (res://bad.gd:2)", wd) == compare.mask_terminal(
+        "   at: GDScript::reload (bad.gd:2)", wd
+    )
+    assert compare.mask_terminal("ERROR: Failed loading resource: res://bad.tscn", wd) == compare.mask_terminal(
+        "ERROR: Failed loading resource: bad.tscn", wd
+    )
+    # Engine C++ frames must still be stripped by _TIMING_LINE
+    assert compare.mask_terminal("   at: reload (modules/gdscript/gdscript.cpp:999)", wd) == ""
+
+    # 2. CUA inspect.py Round-32 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r32", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 2a. cua13 newline before '(' and newline before '='
+    for sc in (
+        '[gd_scene format=3]\n[ext_resource type="Script" path="res://logic_50.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource\n ("1")\n',
+        '[gd_scene format=3]\n[ext_resource type="Script" path="res://logic_50.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript\n = ExtResource("1")\n',
+    ):
+        assert mod._extract_root_serialized_script_path(sc) == "res://logic_50.gd"
+
+    # 2b. Connected matched fill components, per-column dead-run checks, and bus EOF canary
+    assert "second_cc" in mod._CUA_STOCK_INSPECT_GD
+    assert "max_dead_run >= 3" in mod._CUA_STOCK_INSPECT_GD
+    assert "dead_c >= 3" in mod._CUA_CHECK_PCK_SCENE_GD
+    # 3. Round-33 fixes: sentence-ending period in diagnostic path parity, inline first assignment, interior solid-miss hole, same-frame bg
+    assert compare.mask_terminal("ERROR: Failed loading resource: res://broken.tscn.", wd) == compare.mask_terminal(
+        "ERROR: Failed loading resource: broken.tscn.", wd
+    )
+    assert compare.mask_terminal("ERROR: Failed loading scene: res://nonexistent_scene.tscn.", wd) == compare.mask_terminal(
+        "ERROR: Failed loading scene: nonexistent_scene.tscn.", wd
+    )
+    assert compare.mask_terminal("ERROR: Failed loading resource: res://missing.gd.", wd) == compare.mask_terminal(
+        "ERROR: Failed loading resource: missing.gd.", wd
+    )
+    sc_inline = (
+        '[gd_scene format=3]\n'
+        '[ext_resource type="Script" path="res://logic_37.gd" id="1"]\n'
+        '[node name="Main" type="Node2D" unique_id=1087141363] script = ExtResource("1")\n'
+    )
+    assert mod._extract_root_serialized_script_path(sc_inline) == "res://logic_37.gd"
+    assert "max_solid_miss_cc" in mod._CUA_STOCK_INSPECT_GD
+    assert "bg_bins" in mod._CUA_CHECK_PCK_SCENE_GD
+    # 4. Round-34 fixes: Jolt transient job-queue warning normalization, adjacent .tscn headers, raw miss CC + ref_mask startup check
+    jolt_noisy = (
+        "WARNING: Jolt Physics job system exceeded the maximum number of jobs. "
+        "This should not happen. Please report this. Waiting for jobs to become available...\n"
+        "     at: QueueJob (modules/jolt_physics/jolt_job_system.cpp:212)\n"
+        "REAL_OUTPUT=1\n"
+    )
+    assert compare.mask_terminal(jolt_noisy, wd) == "REAL_OUTPUT=1"
+    assert "WARNING: real physics warning" in compare.mask_terminal("WARNING: real physics warning\nREAL_OUTPUT=1\n", wd)
+    for sc_adj in (
+        '[gd_scene format=3]\n[ext_resource type="Script" path="res://logic_73.gd" id="1"] [node name="Main" type="Node2D"]\nscript = ExtResource("1")\n',
+        '[gd_scene format=3][ext_resource type="Script" path="res://logic_73.gd" id="1"][node name="Main" type="Node2D"]script=ExtResource("1")\n',
+    ):
+        assert mod._extract_root_serialized_script_path(sc_adj) == "res://logic_73.gd"
+    assert "max_raw_miss_cc" in mod._CUA_STOCK_INSPECT_GD
+    assert "s_clip_ok" in mod._CUA_CHECK_PCK_SCENE_GD
+    # 5. Round-35 fixes: AUD-01 NUL import sidecar, AUD-02 deadline clamping, AUD-07 ./-prefixed paths,
+    #    AUD-11/12/13 secondary movie stream + visual_terminal, cua13 \u005f & multiline ; string, cua15 comment
+    assert compare.mask_terminal("ERROR: Failed loading resource: ./missing.gd.", wd) == compare.mask_terminal(
+        "ERROR: Failed loading resource: res://missing.gd.", wd
+    )
+    assert compare.mask_terminal(
+        "   [0] test (./scripts/runtime/errors/array_bad_index.gd:3)", wd
+    ) == compare.mask_terminal("   [0] test (res://scripts/runtime/errors/array_bad_index.gd:3)", wd)
+    assert compare.mask_terminal("Can't load script: ./missing.gd", wd) == compare.mask_terminal(
+        "Can't load script: missing.gd", wd
+    )
+    # AUD-01: NUL byte in quoted import product path must record dangling marker, never raise ValueError
+    from verifier import grade
+
+    imp_w = tmp_path / "imp_nul_w"
+    imp_w.mkdir()
+    (imp_w / "icon.svg.import").write_text('dest_files=["res://.godot/imported/icon.ctex\x00"]\n')
+    imp_out = tmp_path / "imp_nul_out"
+    got_imp = grade._collect_new_files(
+        imp_w, {}, imp_out, family="cli", mode="headless", collect_import_products=True
+    )
+    assert any(k.startswith("dangling_import://icon.svg.import#0") for k in got_imp)
+    # AUD-13: mask_visual_terminal keeps script prints & ERRORs while stripping engine banner
+    vout, verr = compare.mask_visual_terminal(
+        "Godot Engine v4.8.stable\nOpenGL API 3.3\nVS_NODES=5\n",
+        "WARNING: Could not set V-Sync mode\nSCRIPT ERROR: Invalid call.\n",
+    )
+    assert vout == "VS_NODES=5"
+    assert verr == "SCRIPT ERROR: Invalid call."
+    # cua13: unicode escape \u005f in header path + continuation line starting with ';' inside quoted metadata string
+    sc_u = (
+        '[gd_scene format=3]\n'
+        '[ext_resource type="Script" path="res://logic\\u005f67.gd" id="1"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        'metadata/note = "line1\n;not_a_comment"\n'
+        'script = ExtResource("1")\n'
+    )
+    assert mod._extract_root_serialized_script_path(sc_u) == "res://logic_67.gd"
+    # cua15: commented translation_remaps or empty {} must not trigger redirections
+    p15 = tmp_path / "p15"
+    p15.mkdir()
+    (p15 / "project.godot").write_text('config_version=5\n; translation_remaps\n[internationalization]\ntranslation_remaps={}\n')
+    assert mod._project_has_redirections(p15) is False
+    (p15 / "project.godot").write_text('config_version=5\n[internationalization]\ntranslation_remaps={"a": ["b"]}\n')
+    assert mod._project_has_redirections(p15) is True
+    # 6. Round-36 fixes: locale/translation_remaps, \/ & Resource("res://..."), stdout ERROR preserved in mask_visual_terminal
+    (p15 / "project.godot").write_text(
+        'config_version=5\n[internationalization]\nlocale/translation_remaps={"res://swatch.png": PackedStringArray("res://local.ctex:en")}\n'
+    )
+    assert mod._project_has_redirections(p15) is True
+    (p15 / "project.godot").write_text('config_version=5\n[internationalization]\nlocale/translation_remaps={}\n')
+    assert mod._project_has_redirections(p15) is False
+    for sc_r36 in (
+        '[gd_scene format=3]\n[ext_resource type="Script" path="res:\\/\\/logic_17.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n',
+        '[gd_scene format=3]\n[node name="Main" type="Node2D"]\nscript = Resource("res://logic_17.gd")\n',
+    ):
+        assert mod._extract_root_serialized_script_path(sc_r36) == "res://logic_17.gd"
+    vout_e, verr_e = compare.mask_visual_terminal("SCRIPT ERROR: Invalid call.\nERROR: Failed to load resource\n", "")
+    assert "SCRIPT ERROR: Invalid call." in vout_e
+    assert "ERROR: Failed to load resource" in vout_e
+    assert verr_e == ""
+    _ = tmp_path
+
+
+def test_round38_audit_and_title_opacity(tmp_path: Path) -> None:
+    import base64
+    import gzip
+    import importlib.util
+    import json
+    import struct
+    import threading
+    import time
+
+    from verifier import grade
+
+    # 1. AUD-01: Long nested relative path (>255 chars) with missing import product must NOT raise ENAMETOOLONG
+    long_w = tmp_path / "long_w"
+    nested = long_w
+    for i in range(14):
+        nested = nested / f"dir_{i:02d}_segment_1234"
+    nested.mkdir(parents=True)
+    imp_f = nested / "asset.png.import"
+    imp_f.write_text('dest_files=["res://.godot/imported/missing.ctex"]\n', encoding="utf-8")
+    rel_long = str(imp_f.relative_to(long_w))
+    assert len(rel_long) > 255
+    got_long = grade._collect_new_files(
+        long_w, {}, tmp_path / "long_out", family="cli", mode="headless", collect_import_products=True
+    )
+    assert f"dangling_import://{rel_long}#0.ctex" in got_long
+    assert got_long[f"dangling_import://{rel_long}#0.ctex"].is_file()
+
+    # 2. AUD-02: Iterative normalize_tscn survives >1100 deep sub_resource chain + 5000-digit glTF JSON fails cleanly
+    subs = ['[sub_resource type="Resource" id="S0"]\nval = 0\n']
+    for i in range(1, 1150):
+        subs.append(f'[sub_resource type="Resource" id="S{i}"]\nnext = SubResource("S{i - 1}")\n')
+    deep_tres = '[gd_resource type="Resource" format=3]\n' + "".join(subs) + '[resource]\nroot = SubResource("S1149")\n'
+    norm_deep = compare.normalize_tscn(deep_tres)
+    assert "SUB1149" in norm_deep
+    huge_gltf = tmp_path / "huge.gltf"
+    huge_gltf.write_text('{"asset":{"version":"2.0"},"buffers":[{"byteLength":' + ("9" * 5000) + "}]}", encoding="utf-8")
+    assert grade._validate_gltf_json_file(huge_gltf) is False
+
+    # 3. AUD-08: Local file:// URIs rooted in work_dir normalize to res:// cleanly across parser/analyzer/runtime stderr
+    wd_p = tmp_path / "proj_work"
+    wd_p.mkdir()
+    wd = str(wd_p)
+    uri_pfx = wd_p.as_uri() + "/"
+    stock_err = "SCRIPT ERROR: Division by zero error in operator '/'.\n   at: subtest_int (res://scripts/runtime/errors/division_by_zero.gd:3)\n"
+    uri_err = stock_err.replace("res://", uri_pfx)
+    lh_err = stock_err.replace("res://", f"file://localhost{wd}/")
+    assert compare.mask_terminal(uri_err, wd) == compare.mask_terminal(stock_err, wd)
+    assert compare.mask_terminal(lh_err, wd) == compare.mask_terminal(stock_err, wd)
+    assert compare.mask_terminal(f"Can't load script: {uri_pfx}missing.gd", wd) == compare.mask_terminal(
+        "Can't load script: missing.gd", wd
+    )
+
+    # 4. AUD-09: Logical user:// collection works for stock app_userdata, renamed dirs, and sentinel-rooted custom dirs
+    w_u = tmp_path / "w_u"
+    w_u.mkdir()
+    h_stock = tmp_path / "h_stock"
+    (h_stock / ".local/share/godot/app_userdata/Case").mkdir(parents=True)
+    (h_stock / ".local/share/godot/app_userdata/Case/c_0.bin").write_bytes(b"GCPF0")
+    (h_stock / ".local/share/godot/app_userdata/Case/enc.bin").write_bytes(b"ENC")
+    (h_stock / ".config/godot").mkdir(parents=True)
+    (h_stock / ".config/godot/editor_settings-4.tres").write_text("[gd_resource]\n")
+    got_stock = grade._collect_new_files(w_u, {}, tmp_path / "out_stock", family="core_io", mode="headless", home=h_stock, collect_user=True)
+    assert set(got_stock.keys()) == {"user://c_0.bin", "user://enc.bin"}
+
+    h_alt = tmp_path / "h_alt"
+    (h_alt / ".local/share/godot/Case").mkdir(parents=True)
+    (h_alt / ".local/share/godot/Case/c_0.bin").write_bytes(b"GCPF0")
+    (h_alt / ".local/share/godot/Case/enc.bin").write_bytes(b"ENC")
+    (h_alt / ".config/godot").mkdir(parents=True)
+    (h_alt / ".config/godot/editor_settings-4.tres").write_text("[gd_resource]\n")
+    got_alt = grade._collect_new_files(w_u, {}, tmp_path / "out_alt", family="core_io", mode="headless", home=h_alt, collect_user=True)
+    assert set(got_alt.keys()) == {"user://c_0.bin", "user://enc.bin"}
+
+    h_sent = tmp_path / "h_sent"
+    (h_sent / "custom_engine/data/sub").mkdir(parents=True)
+    (h_sent / "custom_engine/data/.verifier_user_root").write_text("1")
+    (h_sent / "custom_engine/data/sub/mat.res").write_bytes(b"RSRC")
+    got_sent = grade._collect_new_files(w_u, {}, tmp_path / "out_sent", family="core_io", mode="headless", home=h_sent, collect_user=False)
+    assert set(got_sent.keys()) == {"user://sub/mat.res"}
+
+    # Sentinel inside .godot under HOME or project work dir must still be discovered while keeping unrelated caches out
+    h_dot = tmp_path / "h_dot"
+    (h_dot / ".godot/userdata").mkdir(parents=True)
+    (h_dot / ".godot/userdata/.verifier_user_root").write_text("1")
+    (h_dot / ".godot/userdata/c_0.bin").write_bytes(b"GCPF0")
+    (h_dot / ".godot/shader_cache").mkdir(parents=True)
+    (h_dot / ".godot/shader_cache/junk.bin").write_bytes(b"JUNK")
+    got_hdot = grade._collect_new_files(w_u, {}, tmp_path / "out_hdot", family="core_io", mode="headless", home=h_dot, collect_user=True)
+    assert set(got_hdot.keys()) == {"user://c_0.bin"}
+
+    w_dot = tmp_path / "w_dot"
+    (w_dot / ".godot/userdata").mkdir(parents=True)
+    (w_dot / ".godot/userdata/.verifier_user_root").write_text("1")
+    (w_dot / ".godot/userdata/bundle.scn").write_bytes(b"RSRC")
+    h_empty = tmp_path / "h_empty"
+    h_empty.mkdir()
+    got_wdot = grade._collect_new_files(w_dot, {}, tmp_path / "out_wdot", family="classdb_sweep", mode="headless", home=h_empty, collect_user=False)
+    assert set(got_wdot.keys()) == {"user://bundle.scn"}
+
+    # 5. AUD-10: glTF and GLB validators accept integral float/exponent JSON numbers (3.0, 1e2) while rejecting 3.5 and bool
+    bin_data = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    b64_uri = "data:application/octet-stream;base64," + base64.b64encode(bin_data).decode("ascii")
+    gltf_doc = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"uri": b64_uri, "byteLength": 36.0}],
+        "bufferViews": [{"buffer": 0.0, "byteOffset": 0.0, "byteLength": 36.0}],
+        "accessors": [
+            {
+                "bufferView": 0.0,
+                "byteOffset": 0.0,
+                "componentType": 5126.0,
+                "count": 3.0,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [1.0, 1.0, 0.0],
+            }
+        ],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0.0}}]}],
+    }
+    assert grade._validate_gltf_document(gltf_doc, base_dir=tmp_path, bin_chunk=None) is True
+    bad_frac = json.loads(json.dumps(gltf_doc))
+    bad_frac["accessors"][0]["count"] = 3.5
+    assert grade._validate_gltf_document(bad_frac, base_dir=tmp_path, bin_chunk=None) is False
+    bad_bool = json.loads(json.dumps(gltf_doc))
+    bad_bool["accessors"][0]["count"] = True
+    assert grade._validate_gltf_document(bad_bool, base_dir=tmp_path, bin_chunk=None) is False
+
+    # 6. AUD-12 & AUD-13: Two-stage --import must retain BOTH pre-import & final artifacts and reject exit-0 import ERRORs
+    pout_clean, perr_clean = compare.mask_import_terminal(
+        "Godot Engine v4.8.stable.custom_build\n\n[   0% ] \x1b[90mreimport | beep.wav\x1b[0m\n\x1b[92m[ DONE ]\x1b[39m reimport\n",
+        "",
+    )
+    assert pout_clean == "" and perr_clean == ""
+    pout_err, perr_err = compare.mask_import_terminal("", "ERROR: failed to import\n")
+    assert pout_err == "" and perr_err == "ERROR: failed to import"
+
+    # Synthetic two-stage runner: deleting artifacts during main step drops final keys, and exit-0 import ERROR scores 0.0
+    bin_ok = tmp_path / "stub_ok.sh"
+    bin_del = tmp_path / "stub_del.sh"
+    bin_imp_err = tmp_path / "stub_imp_err.sh"
+    for bp, body in (
+        (
+            bin_ok,
+            '#!/bin/sh\nif [ "$1" = "--import" ]; then\n  mkdir -p .godot/imported\n  printf \'dest_files=["res://.godot/imported/a.sample"]\\n\' > a.wav.import\n  printf "SAMPLE" > .godot/imported/a.sample\n  exit 0\nfi\necho MAIN_OK\n',
+        ),
+        (
+            bin_del,
+            '#!/bin/sh\nif [ "$1" = "--import" ]; then\n  mkdir -p .godot/imported\n  printf \'dest_files=["res://.godot/imported/a.sample"]\\n\' > a.wav.import\n  printf "SAMPLE" > .godot/imported/a.sample\n  exit 0\nfi\nrm -f a.wav.import .godot/imported/a.sample\necho MAIN_OK\n',
+        ),
+        (
+            bin_imp_err,
+            '#!/bin/sh\nif [ "$1" = "--import" ]; then\n  mkdir -p .godot/imported\n  printf \'dest_files=["res://.godot/imported/a.sample"]\\n\' > a.wav.import\n  printf "SAMPLE" > .godot/imported/a.sample\n  echo "ERROR: failed to import" >&2\n  exit 0\nfi\necho MAIN_OK\n',
+        ),
+    ):
+        bp.write_text(body, encoding="utf-8")
+        bp.chmod(0o755)
+    case_imp = {
+        "id": "test/two_stage_import",
+        "family": "cli",
+        "mode": "headless",
+        "pre_args": ["--import"],
+        "args": ["--main"],
+        "collect_import_products": True,
+        "files": {"a.wav": "RIFF"},
+    }
+    ro_ok = grade._run_one(
+        bin_ok, case_imp, tmp_path, tmp_path / "w1", tmp_path / "h1", tmp_path / "o1",
+        uid=None, use_netns=False, wrap_setarch=[], display=None, timeout=10.0,
+    )
+    assert "pre_import::a.wav.import" in ro_ok.files and "a.wav.import" in ro_ok.files
+    assert "pre_import::import_product://a.wav.import#0.sample" in ro_ok.files
+    assert "import_product://a.wav.import#0.sample" in ro_ok.files
+    ro_del = grade._run_one(
+        bin_del, case_imp, tmp_path, tmp_path / "w2", tmp_path / "h2", tmp_path / "o2",
+        uid=None, use_netns=False, wrap_setarch=[], display=None, timeout=10.0,
+    )
+    assert "pre_import::a.wav.import" in ro_del.files
+    assert "a.wav.import" not in ro_del.files and "import_product://a.wav.import#0.sample" not in ro_del.files
+    ro_err = grade._run_one(
+        bin_imp_err, case_imp, tmp_path, tmp_path / "w3", tmp_path / "h3", tmp_path / "o3",
+        uid=None, use_netns=False, wrap_setarch=[], display=None, timeout=10.0,
+    )
+    assert ro_err.has_pre and "ERROR: failed to import" in ro_err.pre_stderr
+
+    # 7. cua14: _verify_title_startup_opacity passes 1.0 & 0.99, fails 0.98, 0.85 on frame 29, and single-glyph dimming
+    spec_i = importlib.util.spec_from_file_location("cua_inspect_r38", TASK / "tests/cua/inspect.py")
+    assert spec_i is not None and spec_i.loader is not None
+    mod_i = importlib.util.module_from_spec(spec_i)
+    spec_i.loader.exec_module(mod_i)
+
+    def _mk_title_crop(w: int, h: int, bg: int, alpha_left: float, alpha_right: float) -> list:
+        buf = bytearray(w * h * 3)
+        for y in range(h):
+            for x in range(w):
+                # Two synthetic glyph bands: cols 4..9 and cols 14..19, rows 2..7
+                a = 0.0
+                if 2 <= y <= 7 and 4 <= x <= 9:
+                    a = alpha_left
+                elif 2 <= y <= 7 and 14 <= x <= 19:
+                    a = alpha_right
+                # Match OpenGL3 sRGB framebuffer quantization where 0.99 -> 253 and 0.987 -> 252 on black
+                v = min(255, int(a * 255.0 + (1.0 - a) * bg + 0.56))
+                i = (y * w + x) * 3
+                buf[i] = buf[i + 1] = buf[i + 2] = v
+        b64 = base64.b64encode(gzip.compress(bytes(buf))).decode("ascii")
+        return [40, 140, w, h, 40.0, 140.0, b64]
+
+    def _mk_probes(frame_alphas: list[tuple[float, float]]) -> tuple[dict, dict]:
+        # Reference is rendered at the exact 0.99 opacity floor (matching _CUA_CHECK_PCK_SCENE_GD)
+        ref_b = _mk_title_crop(24, 10, 0, 0.99, 0.99)
+        ref_w = _mk_title_crop(24, 10, 255, 0.99, 0.99)
+        fb = [_mk_title_crop(24, 10, 0, al, ar) for al, ar in frame_alphas]
+        fw = [_mk_title_crop(24, 10, 255, al, ar) for al, ar in frame_alphas]
+        return {"frames": fb, "ref": ref_b}, {"frames": fw, "ref": ref_w}
+
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(1.0, 1.0)] * 30)) is True
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(0.99, 0.99)] * 30)) is True
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(0.987, 0.987)] * 30)) is False
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(0.98, 0.98)] * 30)) is False
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(0.85, 0.85)] * 29 + [(1.0, 1.0)])) is False
+    assert mod_i._verify_title_startup_opacity(*_mk_probes([(1.0, 0.85)] + [(1.0, 1.0)] * 29)) is False
+
+    # Box full-interior HDR float16 check catches holes, 1-px border, and 0.989 vs 0.99 for any generated color
+    def _mk_box_crop(bg: float, hole: tuple[int, int] | None = None, alpha: float = 1.0, rgb: tuple[float, float, float] = (0.94, 0.37, 0.09)) -> list:
+        w, h = 20, 20
+        vals: list[float] = []
+        for y in range(h):
+            for x in range(w):
+                a = 0.0 if (hole is not None and hole[0] <= x < hole[0] + 2 and hole[1] <= y < hole[1] + 2) else alpha
+                vals.extend(a * c + (1.0 - a) * bg for c in rgb)
+        b64 = base64.b64encode(gzip.compress(struct.pack(f"<{w * h * 3}e", *vals))).decode("ascii")
+        return [40, 40, w, h, 1.0, 0.0, 0.0, 1.0, -40.0, -40.0, float(w), float(h), b64]
+
+    ref99_b = [0.99 * c for c in (0.94, 0.37, 0.09)]
+    ref99_w = [0.99 * c + 0.01 for c in (0.94, 0.37, 0.09)]
+    assert mod_i._verify_box_startup_opacity(
+        {"frames": [_mk_box_crop(0.0)] * 30, "ref99": ref99_b},
+        {"frames": [_mk_box_crop(1.0)] * 30, "ref99": ref99_w},
+    ) is True
+    assert mod_i._verify_box_startup_opacity(
+        {"frames": [_mk_box_crop(0.0, alpha=0.99)] * 30, "ref99": ref99_b},
+        {"frames": [_mk_box_crop(1.0, alpha=0.99)] * 30, "ref99": ref99_w},
+    ) is True
+    assert mod_i._verify_box_startup_opacity(
+        {"frames": [_mk_box_crop(0.0, alpha=0.989)] * 30, "ref99": ref99_b},
+        {"frames": [_mk_box_crop(1.0, alpha=0.989)] * 30, "ref99": ref99_w},
+    ) is False
+    assert mod_i._verify_box_startup_opacity(
+        {"frames": [_mk_box_crop(0.0, hole=(7, 11))] * 29 + [_mk_box_crop(0.0)], "ref99": ref99_b},
+        {"frames": [_mk_box_crop(1.0, hole=(7, 11))] * 29 + [_mk_box_crop(1.0)], "ref99": ref99_w},
+    ) is False
+    assert mod_i._verify_box_startup_opacity(
+        {"frames": [_mk_box_crop(0.0, hole=(0, 0))] * 29 + [_mk_box_crop(0.0)], "ref99": ref99_b},
+        {"frames": [_mk_box_crop(1.0, hole=(0, 0))] * 29 + [_mk_box_crop(1.0)], "ref99": ref99_w},
+    ) is False
+    # Shader-tinted Box (RGB *= 1.0, 0.99, 0.8) uniformly accepts 0.99 and rejects 0.9896
+    for mult in (1.0, 0.99, 0.8):
+        tinted = (0.94 * mult, 0.37 * mult, 0.09 * mult)
+        assert mod_i._verify_box_startup_opacity(
+            {"frames": [_mk_box_crop(0.0, alpha=0.99, rgb=tinted)] * 30, "ref99": ref99_b},
+            {"frames": [_mk_box_crop(1.0, alpha=0.99, rgb=tinted)] * 30, "ref99": ref99_w},
+        ) is True
+        assert mod_i._verify_box_startup_opacity(
+            {"frames": [_mk_box_crop(0.0, alpha=0.9896, rgb=tinted)] * 30, "ref99": ref99_b},
+            {"frames": [_mk_box_crop(1.0, alpha=0.9896, rgb=tinted)] * 30, "ref99": ref99_w},
+        ) is False
+    # Scaled 2x Box (local size 10x10 -> 20x20 screen px): first edge column at x=0 (lpx=0.25) must be caught
+    def _mk_scaled_box(bg: float, edge_alpha: float) -> list:
+        w, h = 20, 20
+        vals: list[float] = []
+        for _y in range(h):
+            for x in range(w):
+                a = edge_alpha if x == 0 else 1.0
+                vals.extend(a * c + (1.0 - a) * bg for c in (0.94, 0.37, 0.09))
+        b64 = base64.b64encode(gzip.compress(struct.pack(f"<{w * h * 3}e", *vals))).decode("ascii")
+        # inv_xf for Box at (40,40) with scale=(2,2) and local size=(10,10): lpx = 0.5*(ix-40) = 0.5*ix - 20
+        return [40, 40, w, h, 0.5, 0.0, 0.0, 0.5, -20.0, -20.0, 10.0, 10.0, b64]
+
+    assert mod_i._verify_box_startup_opacity([_mk_scaled_box(0.0, 1.0)] * 30, [_mk_scaled_box(1.0, 1.0)] * 30) is True
+    assert mod_i._verify_box_startup_opacity([_mk_scaled_box(0.0, 0.95)] * 30, [_mk_scaled_box(1.0, 0.95)] * 30) is False
+    _ = (threading, time)
+
+
+def test_r39_cua_and_coverage_regressions(tmp_path: Path) -> None:
+    """Verify Round-39 fixes for the 7 CUA blockers and 2 coverage gaps (C02, C03)."""
+    import importlib.util
+    import json
+
+    from verifier import grade
+
+    # 1. compare_json: structural equality (key order + whitespace invariant), float tol, strict bool/int, invalid JSON
+    j1 = tmp_path / "a.json"
+    j2 = tmp_path / "b.json"
+    j3 = tmp_path / "c.json"
+    j4 = tmp_path / "bad.json"
+    j1.write_text('{"b": 1, "a": [true, 1.0000001, {"x": 2}]}\n', encoding="utf-8")
+    j2.write_text('{\n  "a": [true, 1.0000002, {"x": 2}],\n  "b": 1\n}\n', encoding="utf-8")
+    j3.write_text('{"b": true, "a": [true, 1.0000001, {"x": 2}]}\n', encoding="utf-8")
+    j4.write_text("{not valid json", encoding="utf-8")
+    assert compare.compare_json(j1, j2) is True
+    assert compare.compare_file(j1, j2) is True
+    assert compare.compare_json(j1, j3) is False
+    assert compare.compare_json(j4, j4) is False
+
+    # 2. grade._collect_new_files honors explicit empty collect_files=[]
+    w_cf = tmp_path / "w_cf"
+    w_cf.mkdir()
+    (w_cf / "stale.pck").write_bytes(b"")
+    assert grade._collect_new_files(w_cf, {}, tmp_path / "o_cf", family="cli_pack_mutate", mode="headless", collect_files=[]) == {}
+
+    # 3. inspect.py checks: shader RT clean, PCK anchored to _total_frames, audio bus exact 2-bus/1-effect
+    spec_i = importlib.util.spec_from_file_location("cua_inspect_r39", TASK / "tests/cua/inspect.py")
+    assert spec_i is not None and spec_i.loader is not None
+    mod_i = importlib.util.module_from_spec(spec_i)
+    spec_i.loader.exec_module(mod_i)
+
+    assert "_stage == 10" not in mod_i._CUA_CHECK_SHADER_RT_GD
+    assert "_box_ref99_rgb" not in mod_i._CUA_CHECK_SHADER_RT_GD
+    assert "_stage == 10" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "RenderingServer.frame_post_draw.connect(_on_frame_post_draw)" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "_clone_root_for_draw30" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "_swap_in_d30_clones" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "RenderingServer.get_signal_connection_list(rs_sig)" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "paused = true" not in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert "_freeze_after_startup()" in mod_i._CUA_CHECK_PCK_SCENE_GD
+    assert mod_i._count_box_mouse_entered_conns([]) == 0
+    assert (
+        mod_i._count_box_mouse_entered_conns(
+            [
+                {"source": "Box", "signal": "mouse_entered", "target": ".", "method": "_on_box_mouse_entered"},
+                {"source": "Box", "signal": "mouse_exited", "target": ".", "method": "_other"},
+            ]
+        )
+        == 1
+    )
+
+    # _evaluate_bus_target: accept exact 2 buses + 1 Reverb (both runtime and fallback); reject duplicate Reverb or extra 3rd bus
+    bus_ok = (
+        '[gd_resource type="AudioBusLayout" format=3]\n\n'
+        '[sub_resource type="AudioEffectReverb" id="AudioEffectReverb_1"]\n'
+        'resource_name = "Reverb"\n\n'
+        '[resource]\n'
+        'bus/1/name = &"EchoBus"\n'
+        'bus/1/solo = false\n'
+        'bus/1/mute = false\n'
+        'bus/1/bypass_fx = false\n'
+        'bus/1/volume_db = 0.0\n'
+        'bus/1/send = &"Master"\n'
+        'bus/1/effect/0/effect = SubResource("AudioEffectReverb_1")\n'
+        'bus/1/effect/0/enabled = true\n'
+    )
+    bus_dup_fx = bus_ok + (
+        'bus/1/effect/1/effect = SubResource("AudioEffectReverb_1")\n'
+        'bus/1/effect/1/enabled = true\n'
+    )
+    bus_extra_bus = bus_ok + 'bus/2/name = &"Extra"\nbus/2/send = &"Master"\n'
+    _, ok_objs = mod_i._summarize_bus_layout_fallback(bus_ok)
+    _, dup_objs = mod_i._summarize_bus_layout_fallback(bus_dup_fx)
+    _, ext_objs = mod_i._summarize_bus_layout_fallback(bus_extra_bus)
+    assert mod_i._evaluate_bus_target(ok_objs, "EchoBus") is True
+    assert mod_i._evaluate_bus_target(dup_objs, "EchoBus") is False
+    assert mod_i._evaluate_bus_target(ext_objs, "EchoBus") is False
+    master_bus = {"idx": 0, "name": "Master", "bypass": False, "mute": False, "solo": False, "vol_db": 0.0, "effects": []}
+    fx_reverb = {"idx": 0, "class": "AudioEffectReverb", "enabled": True, "wet": 0.5, "dry": 1.0, "room_size": 0.8, "damping": 0.5, "spread": 1.0}
+    rt_ok = [master_bus, {"idx": 1, "name": "EchoBus", "bypass": False, "mute": False, "solo": False, "send": "Master", "vol_db": 0.0, "effects": [fx_reverb]}]
+    rt_dup = [master_bus, {"idx": 1, "name": "EchoBus", "bypass": False, "mute": False, "solo": False, "send": "Master", "vol_db": 0.0, "effects": [fx_reverb, dict(fx_reverb, idx=1)]}]
+    rt_extra = [*rt_ok, {"idx": 2, "name": "Extra", "bypass": False, "mute": False, "solo": False, "send": "Master", "vol_db": 0.0, "effects": []}]
+    assert mod_i._evaluate_bus_target(rt_ok, "EchoBus") is True
+    assert mod_i._evaluate_bus_target(rt_dup, "EchoBus") is False
+    assert mod_i._evaluate_bus_target(rt_extra, "EchoBus") is False
+
+    # 4. cua_stage.sh uses title-agnostic _find_sub_app_window on :2
+    stage_sh = (TASK / "tests/cua/cua_stage.sh").read_text(encoding="utf-8")
+    assert "_find_sub_app_window" in stage_sh
+
+    # 5. cases.json contains all 9 C02 (GDExtension API) and C03 (export-patch) cases
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))
+    ids = {c["id"] for c in cases_data["cases"]}
+    for cid in (
+        "cli/dump_gdextension_interface",
+        "cli/dump_gdextension_interface_json",
+        "cli/dump_extension_api",
+        "cli/dump_extension_api_with_docs",
+        "cli/validate_extension_api_stock",
+        "cli/validate_extension_api_incompatible",
+        "cli/validate_extension_api_missing",
+        "cli/export_patch_delta",
+        "cli/export_patch_no_changes",
+    ):
+        assert cid in ids, f"missing coverage case {cid}"
+
+
+def test_r41_audit_and_cua_regressions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Verify Round-41 fixes for AUD-01/04/05/06/08/09/10/11 and CUA 01/06/13."""
+    import importlib.util
+    import json
+    import time
+    import zipfile
+
+    from verifier import grade, source
+
+    # 1. AUD-01: Empty / non-launchable executable scores 0.0 instead of raising OSError in direct-launch mode
+    monkeypatch.setattr(grade, "SUB_WORK_ROOT", tmp_path / "sub_work")
+    monkeypatch.setattr(grade, "SUB_HOME_ROOT", tmp_path / "sub_home")
+    bad_bin = tmp_path / "empty_godot"
+    bad_bin.write_bytes(b"")
+    bad_bin.chmod(0o755)
+    c_ver = {"id": "cli/test_exec", "family": "cli_pack_mutate", "mode": "cli", "files": {}, "args": ["--version"]}
+    spec = grade.GoldSpec(
+        idx=0,
+        case=c_ver,
+        rc=0,
+        work_dir="/gold",
+        components=[("terminal", (("4.8.stable", ""), ("4.8.stable", "")))],
+        unstable=0,
+        gold_comps=1,
+        elapsed_max=1.0,
+        a_dir=tmp_path / "a",
+        b_dir=tmp_path / "b",
+    )
+    res_exec = grade._grade_sub_case(spec, bad_bin, tmp_path, tmp_path / "run_exec", 0, None, False, [], time.monotonic() + 10.0)
+    assert res_exec["graded"] is True and res_exec["score"] == 0.0
+
+    # 2. AUD-05: file:/, repeated //, and relative .json diagnostic paths normalize equivalently (including CLI branch)
+    a_j = compare.mask_terminal("ERROR: Cannot open file /gold/missing_api.json", "/gold")
+    b_j = compare.mask_terminal("ERROR: Cannot open file ./missing_api.json", "/work/slot_0")
+    assert a_j == b_j and compare.compare_text(a_j, b_j)
+    a_gd = compare.mask_terminal("SCRIPT ERROR: bad\n   at: f (res://bad.gd:2)", "/gold")
+    b_gd1 = compare.mask_terminal("SCRIPT ERROR: bad\n   at: f (file:/work/slot_0/bad.gd:2)", "/work/slot_0")
+    b_gd2 = compare.mask_terminal("SCRIPT ERROR: bad\n   at: f (/work/slot_0//bad.gd:2)", "/work/slot_0")
+    assert a_gd == b_gd1 == b_gd2
+    base_cli_s = compare.mask_terminal("ERROR: Can't load script: bad.gd", "/gold")
+    for pfx in ("", "/work/slot_0/", "/work/slot_0//", "file:/work/slot_0//", "file:///work/slot_0//", "./"):
+        assert compare.mask_terminal(f"ERROR: Can't load script: {pfx}bad.gd", "/work/slot_0") == base_cli_s
+    base_cli_p = compare.mask_terminal('ERROR: Invalid project path specified: "not_here".', "/gold")
+    for pfx in ("", "/work/slot_0/", "/work/slot_0//", "file:/work/slot_0//", "./"):
+        assert compare.mask_terminal(f'ERROR: Invalid project path specified: "{pfx}not_here".', "/work/slot_0") == base_cli_p
+    assert compare.mask_terminal("ERROR: Can't load script: /etc/bad.gd", "/work/slot_0") == "ERROR: Can't load script: /etc/bad.gd"
+
+    # 3. AUD-06: >20,000-member vendored source archive is screened without arbitrary member-count rejection
+    big_dir = tmp_path / "big_src"
+    big_dir.mkdir()
+    big_zip = big_dir / "vendored.zip"
+    with zipfile.ZipFile(big_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+        for i in range(20005):
+            zf.writestr(f"vendor/p{i // 100}/m{i}.rs", f"pub const V: usize = {i};\n")
+    rej, _ = source.prepare_source(big_dir)
+    assert rej is None, f"unexpected rejection: {rej}"
+
+    # 4. AUD-08 & AUD-04: compare_json checks gold integers exactly (rejecting truncated float hashes), rejects duplicate keys, handles huge ints
+    jg = tmp_path / "api_g.json"
+    js_bad_hash = tmp_path / "api_bad_hash.json"
+    js_exact_float = tmp_path / "api_exact_float.json"
+    js_dup_key = tmp_path / "api_dup_key.json"
+    js_huge = tmp_path / "api_huge.json"
+    jg.write_text('{"hash": 3205273368, "val": 1.250001, "huge": ' + ("9" * 400) + "}\n", encoding="utf-8")
+    js_bad_hash.write_text('{"hash": 3205270000.0, "val": 1.250001, "huge": ' + ("9" * 400) + "}\n", encoding="utf-8")
+    js_exact_float.write_text('{"hash": 3205273368.0, "val": 1.250002, "huge": ' + ("9" * 400) + "}\n", encoding="utf-8")
+    js_dup_key.write_text('{"hash": 1, "hash": 3205273368, "val": 1.250001, "huge": ' + ("9" * 400) + "}\n", encoding="utf-8")
+    js_huge.write_text('{"hash": 3205273368, "val": 1.250001, "huge": ' + ("9" * 399) + "8}\n", encoding="utf-8")
+    assert compare.compare_json(jg, js_bad_hash) is False
+    assert compare.compare_json(jg, js_exact_float) is True
+    assert compare.compare_json(jg, js_dup_key) is False
+    assert compare.compare_json(jg, js_huge) is False
+
+    # 5. AUD-09: cli/export_patch_no_changes no longer sets collect_files=[]
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    no_chg = next(c for c in cases_data if c["id"] == "cli/export_patch_no_changes")
+    assert "collect_files" not in no_chg
+
+    # 6. AUD-10: mask_visual_terminal strips ANSI escapes and retains colorized SCRIPT/SHADER/renderer failures
+    for raw_err in (
+        "\x1b[31mSCRIPT ERROR: boom\x1b[0m\n",
+        "\x1b[1;31mSHADER ERROR: bad uniform\x1b[0m\n",
+        "Failed to initialize renderer\n",
+    ):
+        _, verr = compare.mask_visual_terminal("", raw_err)
+        assert verr != "", f"expected visual stderr to retain {raw_err!r}"
+    _, verr_warn = compare.mask_visual_terminal("", "WARNING: Could not set V-Sync mode\n   at: set_use_vsync (x.cpp:1)\n")
+    assert verr_warn == ""
+
+    # 7. AUD-11: compare_text rejects wrong version strings, dropped zero-padding, and float-for-int; compare_file .txt is exact
+    assert compare.compare_text("4.8.stable.official.abc123", "4.80.stable.official.abc123") is False
+    assert compare.compare_text("fmt:00042 3.142 ok", "fmt:42 3.142 ok") is False
+    assert compare.compare_text("T=01", "T=1e0") is False
+    assert compare.compare_text("pos=1.250001", "pos=1.250002") is True
+    t1 = tmp_path / "hello_pack_g.txt"
+    t2 = tmp_path / "hello_pack_s.txt"
+    t1.write_text("Godot 4.8\n", encoding="utf-8")
+    t2.write_text("Godot 4.80\n", encoding="utf-8")
+    assert compare.compare_file(t1, t2) is False
+
+    # 8. CUA 01 & 13: cua_stage.sh enumerates _NET_CLIENT_LIST excluding root window (never matches X root) and inspect.py bounds long script paths
+    stage_sh = (TASK / "tests/cua/cua_stage.sh").read_text(encoding="utf-8")
+    assert "_NET_CLIENT_LIST" in stage_sh and "xwininfo -root" in stage_sh and "--name '.*'" not in stage_sh
+    spec_i = importlib.util.spec_from_file_location("cua_inspect_r41", TASK / "tests/cua/inspect.py")
+    assert spec_i is not None and spec_i.loader is not None
+    mod_i = importlib.util.module_from_spec(spec_i)
+    spec_i.loader.exec_module(mod_i)
+    long_p = "res://" + ("long folder " * 12 + "/") * 3 + "logic.gd"
+    bounded = mod_i._bound_display_path(long_p)
+    assert len(bounded) <= 160 and f"len={len(long_p)}" in bounded
+    assert mod_i._bound_display_path("res://logic_67.gd") == "res://logic_67.gd"
+
+
+def test_export_linux_exec_mode_and_cua10_original_title(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Verify verify_exec_mode enforces executable bit parity, new CLI coverage cases exist, and CUA 10 requires original Title persistence."""
+    import json
+    import re
+
+    from verifier import grade
+
+    monkeypatch.setattr(grade, "SUB_WORK_ROOT", tmp_path / "exec_sub_work")
+    monkeypatch.setattr(grade, "SUB_HOME_ROOT", tmp_path / "exec_sub_home")
+    monkeypatch.setattr(grade, "kill_user", lambda _u: None)
+
+    g_bin = tmp_path / "g_exp.sh"
+    s_ok = tmp_path / "s_exp_ok.sh"
+    s_noexec = tmp_path / "s_exp_noexec.sh"
+    s_badpck = tmp_path / "s_exp_badpck.sh"
+    g_bin.write_text(
+        '#!/bin/sh\nprintf "ELF_STUB" > game.x86_64\nchmod 0755 game.x86_64\n'
+        'printf "PACK_DATA" > game.dat\nchmod 0644 game.dat\necho OK\n'
+    )
+    s_ok.write_text(g_bin.read_text())
+    s_noexec.write_text(
+        '#!/bin/sh\nprintf "ELF_STUB" > game.x86_64\nchmod 0644 game.x86_64\n'
+        'printf "PACK_DATA" > game.dat\nchmod 0644 game.dat\necho OK\n'
+    )
+    s_badpck.write_text(
+        '#!/bin/sh\nprintf "ELF_STUB" > game.x86_64\nchmod 0755 game.x86_64\n'
+        'printf "PACK_DATA" > game.dat\nchmod 0755 game.dat\necho OK\n'
+    )
+    for b in (g_bin, s_ok, s_noexec, s_badpck):
+        b.chmod(0o755)
+
+    exp_case = {
+        "id": "cli/test_exec_mode",
+        "family": "cli_pack_mutate",
+        "mode": "cli",
+        "verify_exec_mode": True,
+        "files": {},
+        "args": [],
+    }
+    run_root = tmp_path / "run_exec_mode"
+    run_root.mkdir()
+    spec_ok = grade._run_gold_case(0, exp_case, g_bin, tmp_path, run_root, [], 0)
+    assert isinstance(spec_ok, grade.GoldSpec)
+    res_ok = grade._grade_sub_case(spec_ok, s_ok, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_ok["score"] == 1.0
+
+    spec_ne = grade._run_gold_case(1, exp_case, g_bin, tmp_path, run_root, [], 0)
+    assert isinstance(spec_ne, grade.GoldSpec)
+    res_ne = grade._grade_sub_case(spec_ne, s_noexec, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_ne["score"] < 1.0
+
+    spec_bp = grade._run_gold_case(2, exp_case, g_bin, tmp_path, run_root, [], 0)
+    assert isinstance(spec_bp, grade.GoldSpec)
+    res_bp = grade._grade_sub_case(spec_bp, s_badpck, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_bp["score"] < 1.0
+
+    # Verify new EXPORT-LINUX, EXPORT-ZIP, and CLI-LOOP cases exist in cases.json
+    cases_by_id = {c["id"]: c for c in json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]}
+    assert cases_by_id["cli/export_linux_release"]["verify_exec_mode"] is True
+    assert cases_by_id["cli/export_linux_release"]["verify_pack_launch"] is True
+    assert cases_by_id["cli/export_linux_debug"]["verify_exec_mode"] is True
+    assert cases_by_id["cli/export_linux_debug"]["verify_pack_launch"] is True
+    assert cases_by_id["cli/export_linux_missing_template"]["expect_rc"] == "nonzero"
+    assert cases_by_id["cli/export_pack_zip"]["expect_rc"] == 0
+    assert cases_by_id["cli/custom_main_loop"]["expect_rc"] == 0
+
+    # Verify CUA 10 requires original Title persistence at root (rejecting Title:ABSENT)
+    cua10 = (TASK / "tests/cua/sessions/10_reparent_and_class_help.toml").read_text(encoding="utf-8")
+    assert "Title:Label(parent=." in cua10 and "Title:ABSENT" in cua10
+
+    # Verify cua_stage.sh raises --judge-bash-output-chars and TARGET_NODES_SUB survives middle-clipping
+    stage_sh = (TASK / "tests/cua/cua_stage.sh").read_text(encoding="utf-8")
+    m_cap = re.search(r"--judge-bash-output-chars\s+(\d+)", stage_sh)
+    assert m_cap is not None and int(m_cap.group(1)) >= 10000
+    judge_cap = int(m_cap.group(1))
+
+    # Simulate production BashResult.format_for_judge middle-clipping on inspect.py output order
+    inspect_src = (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+    pos_sub = inspect_src.index("TARGET_NODES_SUB:")
+    pos_ref = inspect_src.index("TARGET_NODES_REF:")
+    pos_nodes = inspect_src.index("NODES_REF:")
+    assert pos_sub < pos_ref < pos_nodes
+
+    def _clip_middle(s: str, limit: int) -> str:
+        if len(s) <= limit:
+            return s
+        half = limit // 2
+        return s[:half] + "\n...[clipped]...\n" + s[-half:]
+
+    # Even with a 25KB adversarial NODES_SUB payload, TARGET_NODES_SUB + TITLE_TARGET_SUB survive judge clipping
+    synth_ok = (
+        "SCENE_LOADABLE_SUB: True\n"
+        "TITLE_TARGET_SUB: Title:Label(parent=.,text='Stage-271')\n"
+        "DUP_TARGET_SUB: SubLabel_49:Label(parent=Box,text='Stage-271')\n"
+        "TARGET_NODES_SUB: Title:Label(parent=.,gpos=(40,140),size=(200,30),vis=True,drawn=True); "
+        "Box/SubLabel_49:Label(parent=Box,gpos=(40,140),size=(200,30),vis=True,drawn=True)\n"
+        + ("TARGET_NODES_REF: " + "R" * 1200 + "\n")
+        + ("NODES_SUB: " + "X" * 25000 + "\n")
+    )
+    clipped_ok = _clip_middle(synth_ok, judge_cap)
+    assert "TARGET_NODES_SUB: Title:Label(parent=.,gpos=(40,140)" in clipped_ok
+    assert "Box/SubLabel_49:Label(parent=Box,gpos=(40,140)" in clipped_ok
+
+    synth_bad = synth_ok.replace("Title:Label(parent=.,gpos=(40,140)", "Title:Label(parent=.,gpos=(99,140)")
+    clipped_bad = _clip_middle(synth_bad, judge_cap)
+    assert "Title:Label(parent=.,gpos=(99,140)" in clipped_bad
+
+
+def test_aud_round42_pipe_holder_import_paths_cli_dir_pck_dup_zip_ecfg_and_collision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression tests for AUD-01 (inherited pipe holder), AUD-03 (marker collision), AUD-05 (nested .godot import paths), AUD-06 (CLI project dir normalization), AUD-07 (ZIP ECFG), and AUD-08 (duplicate PCK paths)."""
+    import hashlib
+    import time
+    import zipfile
+
+    from verifier import grade
+
+    monkeypatch.setattr(grade, "SUB_WORK_ROOT", tmp_path / "r42_sub_work")
+    monkeypatch.setattr(grade, "SUB_HOME_ROOT", tmp_path / "r42_sub_home")
+    monkeypatch.setattr(grade, "kill_user", lambda _u: None)
+
+    # 1. AUD-01: background child inheriting stdout must NOT erase parent stdout or hang past deadline
+    g_ver = tmp_path / "g_ver.sh"
+    s_ver_bg = tmp_path / "s_ver_bg.sh"
+    g_ver.write_text('#!/bin/sh\necho "4.8.stable"\n')
+    s_ver_bg.write_text('#!/bin/sh\necho "4.8.stable"\n(sleep 6 2>/dev/null) &\nexit 0\n')
+    g_ver.chmod(0o755)
+    s_ver_bg.chmod(0o755)
+    c_ver = {"id": "cli/test_bg_pipe", "family": "cli_pack_mutate", "mode": "cli", "files": {}, "args": []}
+    rr = tmp_path / "run_r42"
+    rr.mkdir()
+    spec_v = grade._run_gold_case(0, c_ver, g_ver, tmp_path, rr, [], 0)
+    assert isinstance(spec_v, grade.GoldSpec)
+    t0 = time.monotonic()
+    res_bg = grade._grade_sub_case(spec_v, s_ver_bg, tmp_path, rr, 0, None, False, [], time.monotonic() + 20.0)  # type: ignore[arg-type]
+    assert res_bg["score"] == 1.0 and res_bg["sub_timeout"] is False
+    assert time.monotonic() - t0 < 4.0
+
+    # 2. AUD-03: candidate writing a file named _deleted_ while deleting project.godot must not crash collector
+    w_col = tmp_path / "w_col"
+    w_col.mkdir()
+    (w_col / "_deleted_").write_text("collision\n")
+    d_col = tmp_path / "d_col"
+    got_col = grade._collect_new_files(
+        w_col, {"project.godot": "deadbeef"}, d_col, family="cli_pack_mutate", mode="cli"
+    )
+    assert "_deleted_" in got_col and "deleted://project.godot" in got_col
+
+    # 3. AUD-05: normalized dot segments, non-flat .godot/ subdirs, and distinct nested basenames are preserved
+    w_imp = tmp_path / "w_imp"
+    (w_imp / ".godot/audio").mkdir(parents=True)
+    (w_imp / ".godot/a").mkdir(parents=True)
+    (w_imp / ".godot/b").mkdir(parents=True)
+    (w_imp / ".godot/audio/beep.sample").write_bytes(b"SAMPLE_A")
+    (w_imp / ".godot/a/scene.scn").write_bytes(b"SCENE_A")
+    (w_imp / ".godot/b/scene.scn").write_bytes(b"SCENE_B")
+    (w_imp / "beep.wav.import").write_text(
+        '[remap]\npath="res://.godot/./audio/beep.sample"\n\n'
+        '[deps]\nsource_file="res://beep.wav"\ndest_files=["res://.godot/audio/beep.sample"]\n'
+    )
+    (w_imp / "a.glb.import").write_text(
+        '[remap]\npath="res://.godot/a/scene.scn"\n\n'
+        '[deps]\nsource_file="res://a.glb"\ndest_files=["res://.godot/a/scene.scn"]\n'
+    )
+    (w_imp / "b.glb.import").write_text(
+        '[remap]\npath="res://.godot/b/scene.scn"\n\n'
+        '[deps]\nsource_file="res://b.glb"\ndest_files=["res://.godot/b/scene.scn"]\n'
+    )
+    d_imp = tmp_path / "d_imp"
+    got_imp = grade._collect_new_files(
+        w_imp, {}, d_imp, family="cli_import", mode="cli", collect_import_products=True
+    )
+    assert "import_product://beep.wav.import#0.sample" in got_imp
+    assert not any(k.startswith(("unreferenced_import://", "dangling_import://")) for k in got_imp)
+    assert got_imp["import_product://a.glb.import#0.scn"].read_bytes() == b"SCENE_A"
+    assert got_imp["import_product://b.glb.import#0.scn"].read_bytes() == b"SCENE_B"
+    # Sidecar comparison accepts equivalent .godot/ subpaths, leading ./, spaces, and custom remapped cache paths
+    sc_gold = tmp_path / "g.import"
+    sc_gold.write_text(
+        '[remap]\npath="res://.godot/imported/beep.wav-123.sample"\n\n'
+        '[deps]\nsource_file="res://beep.wav"\ndest_files=["res://.godot/imported/beep.wav-123.sample"]\n'
+    )
+    for uri_v in (
+        "res://.godot/./audio/beep.sample",
+        "res://./.godot/imported/beep.sample",
+        "res://.godot/Imported Audio/beep.sample",
+        "res://cache/beep.sample",
+    ):
+        sc_sub = tmp_path / "s.import"
+        sc_sub.write_text(
+            f'[remap]\npath="{uri_v}"\n\n'
+            f'[deps]\nsource_file="res://beep.wav"\ndest_files=["{uri_v}"]\n'
+        )
+        assert compare.compare_file(sc_gold, sc_sub) is True, f"sidecar should match for {uri_v}"
+
+    # Outside-.godot remapped cache product (res://cache/model.scn) is collected once as import_product://, never double-counted
+    w_cache = tmp_path / "w_cache"
+    (w_cache / "cache").mkdir(parents=True)
+    (w_cache / "cache/model.scn").write_bytes(b"RSRC_CACHE")
+    (w_cache / "model.dae.import").write_text(
+        '[remap]\npath="res://cache/model.scn"\n\n'
+        '[deps]\nsource_file="res://model.dae"\ndest_files=["res://cache/model.scn"]\n'
+    )
+    got_cache = grade._collect_new_files(
+        w_cache, {}, tmp_path / "d_cache", family="cli_import", mode="cli", collect_import_products=True
+    )
+    assert "import_product://model.dae.import#0.scn" in got_cache
+    assert "cache/model.scn" not in got_cache
+    assert got_cache["import_product://model.dae.import#0.scn"].read_bytes() == b"RSRC_CACHE"
+
+    # 4. AUD-06: equivalent project-directory spellings normalize for CLI project-dir diagnostics
+    ref_d = compare.mask_terminal('ERROR: Invalid project path specified: "not_here".', "/gold")
+    for spelling in ("not_here/", "./not_here/", "child/../not_here", "/work/slot_0/not_here/", "file:///work/slot_0/not_here/"):
+        assert compare.mask_terminal(f'ERROR: Invalid project path specified: "{spelling}".', "/work/slot_0") == ref_d
+    assert compare.mask_terminal('ERROR: Invalid project path specified: "other".', "/work/slot_0") != ref_d
+    assert compare.mask_terminal('ERROR: Invalid project path specified: "../not_here".', "/work/slot_0") != ref_d
+
+    # 5. AUD-07: ZIP exports canonicalize ECFG project.binary key order like PCK exports
+    def _ecfg(pairs: list[tuple[bytes, bytes]]) -> bytes:
+        out = bytearray(b"ECFG")
+        out += struct.pack("<I", len(pairs))
+        for k, v in pairs:
+            out += struct.pack("<I", len(k)) + k + struct.pack("<I", len(v)) + v
+        return bytes(out)
+
+    z1 = tmp_path / "ecfg1.zip"
+    z2 = tmp_path / "ecfg2.zip"
+    with zipfile.ZipFile(z1, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.binary", _ecfg([(b"a/k1", b"v1"), (b"b/k2", b"v2")]))
+    with zipfile.ZipFile(z2, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.binary", _ecfg([(b"b/k2", b"v2"), (b"a/k1", b"v1")]))
+    assert compare.compare_zip(z1, z2) is True
+
+    # 6. AUD-08: duplicate member paths in GDPC (.pck) are rejected
+    def _make_pck(members: list[tuple[str, bytes]]) -> bytes:
+        hdr = bytearray(b"GDPC")
+        hdr += struct.pack("<4I", 3, 4, 8, 0)
+        hdr += struct.pack("<IQQ", 0, 0, 40)
+        # Build directory at offset 40, file_base right after directory
+        dir_buf = bytearray()
+        dir_buf += struct.pack("<I", len(members))
+        payloads = bytearray()
+        for name, data in members:
+            nb = name.encode("utf-8")
+            pad = (-len(nb)) % 4
+            nb_p = nb + b"\x00" * pad
+            foff = len(payloads)
+            payloads += data
+            dir_buf += struct.pack("<I", len(nb_p)) + nb_p
+            dir_buf += struct.pack("<QQ", foff, len(data))
+            dir_buf += hashlib.md5(data).digest()
+            dir_buf += struct.pack("<I", 0)
+        file_base = 40 + len(dir_buf)
+        struct.pack_into("<IQQ", hdr, 20, 0, file_base, 40)
+        return bytes(hdr + dir_buf + payloads)
+
+    p_clean = tmp_path / "clean.pck"
+    p_dup = tmp_path / "dup.pck"
+    p_clean.write_bytes(_make_pck([("main.gd", b"extends Node\n")]))
+    p_dup.write_bytes(_make_pck([("main.gd", b""), ("main.gd", b"extends Node\n")]))
+    assert compare.compare_pck(p_clean, p_clean) is True
+    assert compare.compare_pck(p_clean, p_dup) is False
+
+
+def test_aud_round43_secondary_gate_wav_ext_native_h_timer_preimport_and_cua10_12(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression tests for AUD-01, AUD-08, AUD-09, AUD-10, AUD-11, AUD-12, AUD-13, CUA 10 original rendered size, and CUA 12 missing-PackedScene recovery."""
+    import importlib.util
+    import json
+    import time
+    import zlib as _z
+
+    from verifier import grade
+
+    monkeypatch.setattr(grade, "SUB_WORK_ROOT", tmp_path / "r43_sub_work")
+    monkeypatch.setattr(grade, "SUB_HOME_ROOT", tmp_path / "r43_sub_home")
+    monkeypatch.setattr(grade, "kill_user", lambda _u: None)
+    monkeypatch.setattr(grade, "_start_xvfb", lambda _n: None)
+    monkeypatch.setattr(grade, "_stop_xvfb", lambda *_a: None)
+
+    def _pchunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", _z.crc32(tag + data) & 0xFFFFFFFF)
+
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _pchunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        + _pchunk(b"IDAT", _z.compress(b"\x00\x00\x00\x00\xff"))
+        + _pchunk(b"IEND", b"")
+    )
+
+    def _make_wav(pcm: bytes, *, nch: int = 2, rate: int = 48000, bits: int = 32, extensible: bool = False, ch_mask: int = 0x3, subfmt: bytes | None = None) -> bytes:
+        align = nch * (bits // 8)
+        brate = rate * align
+        if extensible:
+            guid = subfmt or b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+            fmt_p = struct.pack("<HHIIHHHHI", 0xFFFE, nch, rate, brate, align, bits, 22, bits, ch_mask) + guid
+        else:
+            fmt_p = struct.pack("<HHIIHH", 1, nch, rate, brate, align, bits)
+        body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt_p)) + fmt_p + b"data" + struct.pack("<I", len(pcm)) + pcm
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    pcm_tone = struct.pack("<16i", *([10000000, -10000000] * 8))
+    wav_plain = _make_wav(pcm_tone, extensible=False)
+    wav_ext = _make_wav(pcm_tone, extensible=True, ch_mask=0x3)
+    wav_bad_mask = _make_wav(pcm_tone, extensible=True, ch_mask=0x4)  # mono mask on stereo!
+    wav_ieee = _make_wav(pcm_tone, extensible=True, subfmt=b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71")
+
+    # 1. AUD-08: WAVE_FORMAT_EXTENSIBLE integer PCM matches tag-1 PCM; bad channel mask & IEEE float rejected
+    p_plain = tmp_path / "plain.wav"
+    p_ext = tmp_path / "ext.wav"
+    p_badm = tmp_path / "badm.wav"
+    p_ieee = tmp_path / "ieee.wav"
+    p_plain.write_bytes(wav_plain)
+    p_ext.write_bytes(wav_ext)
+    p_badm.write_bytes(wav_bad_mask)
+    p_ieee.write_bytes(wav_ieee)
+    assert compare.compare_wav(p_plain, p_ext) is True
+    assert compare.compare_wav(p_ext, p_ext) is True
+    assert compare.compare_wav(p_plain, p_badm) is False
+    assert compare.compare_wav(p_plain, p_ieee) is False
+
+    # 2. AUD-01: movie secondary stream earns ZERO credit when primary stream is absent
+    src_png = tmp_path / "ref.png"
+    src_wav = tmp_path / "ref.wav"
+    src_png.write_bytes(png_bytes)
+    src_wav.write_bytes(wav_plain)
+    g_aud = tmp_path / "g_aud.sh"
+    s_png_only = tmp_path / "s_png_only.sh"
+    g_aud.write_text(f"#!/bin/sh\ncp '{src_png}' frame00000000.png\ncp '{src_wav}' out.wav\n")
+    s_png_only.write_text(f"#!/bin/sh\ncp '{src_png}' frame00000000.png\n")
+    g_aud.chmod(0o755)
+    s_png_only.chmod(0o755)
+    aud_case = {"id": "audio_dsp/test_sec", "family": "audio_dsp", "mode": "movie_gl", "files": {}, "args": []}
+    rr = tmp_path / "run_r43"
+    rr.mkdir()
+    sp_a = grade._run_gold_case(0, aud_case, g_aud, tmp_path, rr, [], 0)
+    assert isinstance(sp_a, grade.GoldSpec)
+    res_sec_only = grade._grade_sub_case(sp_a, s_png_only, tmp_path, rr, 0, None, False, [], time.monotonic() + 20.0)  # type: ignore[arg-type]
+    assert res_sec_only["score"] == 0.0
+
+    # 3. AUD-09: native .h at: frames strip equivalently to .cpp and omitted native frames across all 3 terminal normalizers
+    msg_h1 = "ERROR: Invalid index\n   at: get (core/templates/vector.h:55)\n   (0) test (res://scripts/test.gd:7)\n"
+    msg_h2 = "ERROR: Invalid index\n   at: get (src/vector.h:143)\n   (0) test (res://scripts/test.gd:7)\n"
+    msg_cpp = "ERROR: Invalid index\n   at: get (core/templates/vector.cpp:55)\n   (0) test (res://scripts/test.gd:7)\n"
+    msg_none = "ERROR: Invalid index\n   (0) test (res://scripts/test.gd:7)\n"
+    for fn in (
+        lambda s: compare.mask_terminal(s, "/work"),
+        lambda s: compare.mask_import_terminal("", s, "/work")[1],
+        lambda s: compare.mask_visual_terminal("", s, "/work")[1],
+    ):
+        assert fn(msg_h1) == fn(msg_h2) == fn(msg_cpp) == fn(msg_none)
+        assert "(res://scripts/test.gd:7)" in fn(msg_h1)
+
+    # 4. AUD-10: timer disarmed atomically on process exit so slow cleanup cannot retroactively mark a finished run timed_out
+    slow_clean = tmp_path / "done_fast.sh"
+    slow_clean.write_text("#!/bin/sh\necho done\nexit 0\n")
+    slow_clean.chmod(0o755)
+    monkeypatch.setattr(grade, "kill_user", lambda _u: time.sleep(0.35))
+    ro = grade._run_one(
+        slow_clean,
+        {"id": "cli/t_race", "family": "cli_pack_mutate", "mode": "cli", "files": {}, "args": []},
+        tmp_path,
+        tmp_path / "tw",
+        tmp_path / "th",
+        tmp_path / "to",
+        uid=None,
+        use_netns=False,
+        wrap_setarch=[],
+        display=None,
+        timeout=0.15,
+    )
+    assert ro.timed_out is False and ro.rc == 0 and "done" in ro.stdout
+    monkeypatch.setattr(grade, "kill_user", lambda _u: None)
+
+    # 5. AUD-11: pre_import snapshot retains non-cache .translation destinations listed by .import sidecars
+    g_imp2 = tmp_path / "g_imp2.sh"
+    s_imp2_bad = tmp_path / "s_imp2_bad.sh"
+    imp_sc = '[remap]\nimporter="csv_translation"\n[deps]\nsource_file="res://strings.csv"\ndest_files=["res://strings.en.translation"]\n'
+    g_imp2.write_text(
+        f"#!/bin/sh\nif [ \"$1\" = '--import' ]; then\n  printf '%s' '{imp_sc}' > strings.csv.import\n  printf 'EN_GOOD' > strings.en.translation\nelse\n  echo OK\nfi\n"
+    )
+    s_imp2_bad.write_text(
+        f"#!/bin/sh\nif [ \"$1\" = '--import' ]; then\n  printf '%s' '{imp_sc}' > strings.csv.import\n  printf '' > strings.en.translation\nelse\n  printf 'EN_GOOD' > strings.en.translation\n  echo OK\nfi\n"
+    )
+    g_imp2.chmod(0o755)
+    s_imp2_bad.chmod(0o755)
+    imp2_case = {
+        "id": "cli/test_pre_trans",
+        "family": "cli_pack_mutate",
+        "mode": "cli",
+        "collect_import_products": True,
+        "pre_args": ["--import"],
+        "args": ["--run"],
+        "files": {"strings.csv": "keys,en\nHELLO,Hello\n"},
+    }
+    sp_i2 = grade._run_gold_case(1, imp2_case, g_imp2, tmp_path, rr, [], 0)
+    assert isinstance(sp_i2, grade.GoldSpec)
+    assert any(k == "file" and ref[0] == "pre_import::strings.en.translation" for k, ref in sp_i2.components)
+    res_lazy = grade._grade_sub_case(sp_i2, s_imp2_bad, tmp_path, rr, 0, None, False, [], time.monotonic() + 20.0)  # type: ignore[arg-type]
+    assert res_lazy["score"] < 1.0
+
+    # 6. AUD-12 & AUD-13 & CUA 10 & CUA 12 checks
+    cases_by_id = {c["id"]: c for c in json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]}
+    img_c = cases_by_id["core_io/image_codecs_compress_ops"]
+    assert "seed_gold" in img_c and "cross_verify_script" in img_c and "stock_dec=" in img_c["files"]["run.gd"]
+    mix_c = cases_by_id["audio_dsp/headless_audio_mix"]
+    assert "HEADLESS_AUDIO_DC_OK=true" in mix_c["require_stdout"]
+    assert "HEADLESS_AUDIO_FREQ_OK=true" in mix_c["require_stdout"]
+    cua10 = (TASK / "tests/cua/sessions/10_reparent_and_class_help.toml").read_text(encoding="utf-8")
+    assert "`scale=(1,1)`" in cua10 and "`rsize=(200,30)`" in cua10 and "`cbasis=IDENTITY`" in cua10
+    cua12 = (TASK / "tests/cua/sessions/12_instance_scene_attach_script.toml").read_text(encoding="utf-8")
+    assert "TITLE_RECOVERED_ONLY_SUB: True" in cua12
+
+    spec_i = importlib.util.spec_from_file_location("cua_inspect_r43", TASK / "tests/cua/inspect.py")
+    assert spec_i is not None and spec_i.loader is not None
+    mod_i = importlib.util.module_from_spec(spec_i)
+    spec_i.loader.exec_module(mod_i)
+    pdir = tmp_path / "demo_2d_rec"
+    pdir.mkdir()
+    (pdir / "title.gd").write_text("extends Label\n")
+    broken_tscn = (
+        '[gd_scene load_steps=3 format=3]\n'
+        '[ext_resource path="res://alt.tscn" type="PackedScene" id="1_bad"]\n'
+        '[ext_resource type="Script" path="res://title.gd" id="2_scr"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        '[node name="Title" type="Label" parent="."]\n'
+        'script = ExtResource("2_scr")\n'
+        '[node name="AltMain" parent="." instance=ExtResource("1_bad")]\n'
+    )
+    missing = mod_i._find_missing_packedscene_paths(broken_tscn, pdir)
+    assert missing == ["alt.tscn"]
+    # Spaced =, multiline ext_resource header, and unicode escapes must also be tokenized cleanly
+    spaced_tscn = (
+        '[gd_scene load_steps=3 format=3]\n'
+        '[ext_resource\n'
+        '  path = "res://./alt\\u005fmissing.tscn"\n'
+        '  type = "PackedScene"\n'
+        '  id = "1_bad"\n'
+        ']\n'
+        '[node name="Main" type="Node2D"]\n'
+    )
+    assert mod_i._find_missing_packedscene_paths(spaced_tscn, pdir) == ["alt_missing.tscn"]
+    # Relative PackedScene path without res:// (e.g. path="alt.tscn" or "./sub/../alt.tscn") resolves project-locally, rejecting escapes
+    rel_tscn = (
+        '[gd_scene load_steps=3 format=3]\n'
+        '[ext_resource type="PackedScene" path="alt.tscn" id="1"]\n'
+        '[ext_resource type="PackedScene" path="./sub/../alt2.scn" id="2"]\n'
+        '[ext_resource type="PackedScene" path="../escape.tscn" id="3"]\n'
+        '[ext_resource type="PackedScene" path="/etc/abs.tscn" id="4"]\n'
+    )
+    assert mod_i._find_missing_packedscene_paths(rel_tscn, pdir) == ["alt.tscn", "alt2.scn"]
+    # _analyze_side must NOT raise UnboundLocalError when stock scene load fails on demo_2d/main.tscn
+    monkeypatch.setattr(mod_i, "_stock_inspect_cua", lambda *_a, **_kw: {"ok": False})
+    monkeypatch.setattr(mod_i, "_stock_probe_recovered_title", lambda *_a, **_kw: ("Title:Label(parent=.,script=res://title.gd,vis=true)", True))
+    res_fail = mod_i._analyze_side(pdir.parent, "demo_2d/main.tscn", broken_tscn.encode(), broken_tscn, {"title_text": "Stage-661"}, None)
+    assert res_fail["scene_loadable"] is False and res_fail["scene_deps_clean"] is False
+    assert res_fail["title_recovered_only"] is True and res_fail["title_script_bind_ok"] is True
+    assert res_fail["altmain_target"] == "AltMain:ABSENT"
+
+    # 7. AUD-44: scratch files in $TMPDIR (even .zip/.png/.res) must NEVER be graded as extra user:// artifacts,
+    #    while real extra files in project work or app_userdata are still penalized.
+    g_tmp = tmp_path / "g_tmp.sh"
+    s_tmp_ok = tmp_path / "s_tmp_ok.sh"
+    s_usr_extra = tmp_path / "s_usr_extra.sh"
+    g_tmp.write_text("#!/bin/sh\necho OK\n")
+    s_tmp_ok.write_text('#!/bin/sh\nprintf "ZIPDATA" > "$TMPDIR/scratch.zip"\nprintf "PNGDATA" > "$TMPDIR/scratch.png"\necho OK\n')
+    s_usr_extra.write_text(
+        '#!/bin/sh\nmkdir -p "$HOME/.local/share/godot/app_userdata/Case"\n'
+        'printf "EXTRA" > "$HOME/.local/share/godot/app_userdata/Case/extra.png"\necho OK\n'
+    )
+    for b in (g_tmp, s_tmp_ok, s_usr_extra):
+        b.chmod(0o755)
+    c_tmp = {"id": "cli/test_tmpdir_iso", "family": "cli_pack_mutate", "mode": "cli", "files": {}, "args": []}
+    sp_t1 = grade._run_gold_case(10, c_tmp, g_tmp, tmp_path, rr, [], 0)
+    assert isinstance(sp_t1, grade.GoldSpec)
+    res_t1 = grade._grade_sub_case(sp_t1, s_tmp_ok, tmp_path, rr, 0, None, False, [], time.monotonic() + 20.0)  # type: ignore[arg-type]
+    assert res_t1["score"] == 1.0 and res_t1["extra_files"] == []
+    sp_t2 = grade._run_gold_case(11, c_tmp, g_tmp, tmp_path, rr, [], 0)
+    assert isinstance(sp_t2, grade.GoldSpec)
+    res_t2 = grade._grade_sub_case(sp_t2, s_usr_extra, tmp_path, rr, 0, None, False, [], time.monotonic() + 20.0)  # type: ignore[arg-type]
+    assert res_t2["score"] < 1.0 and "user://extra.png" in res_t2["extra_files"]
+
+
+
+
+

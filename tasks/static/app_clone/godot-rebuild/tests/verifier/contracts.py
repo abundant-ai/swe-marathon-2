@@ -39,4 +39,5 @@ class VerificationContext:
     build_timeout: float
     grade_timeout: float
     cua_timeout: float
+    overall_deadline: float | None = None
     report: dict = field(default_factory=dict)

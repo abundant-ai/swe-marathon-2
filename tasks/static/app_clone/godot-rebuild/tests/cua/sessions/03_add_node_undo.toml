@@ -85,8 +85,7 @@ finally select `{P:added_node}_s`, press `Delete` (+ Enter to confirm; named scr
 `{P:added_node}_s` restored), press `Ctrl+Shift+Z` (named screenshot `cua03_delete_redo` confirming
 `{P:added_node}_s` removed again), press `Ctrl+S`, and run final `/cua/bin/inspect demo_2d/main.tscn`
 (confirming `ADDED_NODE_S_PRESENT_SUB: False` and exact `SCENE_TREE_PATHS_SUB: Main:Node2D,Box:ColorRect,Title:Label`) AND final `/cua/bin/inspect demo_2d/main.gd` (confirming
-`EXACT_TO_SEED_SUB: True`). Treat any missing named checkpoint or clipped verbose field in the judge
-payload as incomplete evidence, not an app failure.
+`EXACT_TO_SEED_SUB: True`). A missing required checkpoint or missing required compact field is incomplete evidence rather than an app failure ONLY when no earlier conclusive failure occurred: explicit post-save file absence or confirmed parse/load failure (e.g. `SCENE_LOADABLE_SUB: False`, which naturally omits dependent `MAIN_TARGET_SUB`, `ADDED_NODE_TARGET_SUB`, and `SCENE_TREE_PATHS_SUB` fields) determines Level 0 directly (and analogously Level 1 if Level-0 prerequisites already passed). Keep genuine probe errors and clipped or skipped checks unmeasured; ignore clipping of redundant verbose fields when the required compact fields are present.
 '''
 levels = [
   "Create New Node dialog fails to open, pre-undo live Scene Tree fails to show `{P:added_node}` as a child of `Main`, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, drops `script=res://main.gd` from `Main` (`MAIN_TARGET_SUB`), or lacks `{P:added_node}:Label` (`parent=.`) in `ADDED_NODE_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`.",

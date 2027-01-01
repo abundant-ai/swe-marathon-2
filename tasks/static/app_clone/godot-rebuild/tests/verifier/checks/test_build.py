@@ -6,9 +6,10 @@ import shutil
 import stat
 import subprocess
 import threading
+import time
 from pathlib import Path
 
-from ..contracts import CheckResult, VerificationContext
+from ..contracts import CheckResult, EvaluationError, VerificationContext
 from ..harness import NETNS, clean_world_tmp, kill_user, netns_works
 from ..source import (
     Uninspectable,
@@ -68,6 +69,12 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
     }
+    eff_build_timeout = context.build_timeout
+    if context.overall_deadline is not None:
+        rem = context.overall_deadline - time.monotonic()
+        if rem <= 1.0:
+            raise EvaluationError("verifier overall deadline exceeded before build stage")
+        eff_build_timeout = min(eff_build_timeout, rem)
     ref = is_reference(app)
     with open(context.output / "build.log", "wb") as log:
         try:
@@ -81,42 +88,49 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                 group=uid,
                 extra_groups=[],
             )
-            written = 0
-            truncated = False
-            timed_out = [False]
+            assert proc.stdout is not None
 
-            def _kill_timeout() -> None:
-                timed_out[0] = True
+            def _drain_log() -> None:
+                written = 0
+                truncated = False
+                try:
+                    while True:
+                        chunk = proc.stdout.read(65536)  # type: ignore[union-attr]
+                        if not chunk:
+                            break
+                        if written < MAX_BUILD_LOG:
+                            take = chunk[: MAX_BUILD_LOG - written]
+                            log.write(take)
+                            written += len(take)
+                        elif not truncated:
+                            log.write(b"\n[build.log truncated at 16 MiB]\n")
+                            truncated = True
+                except OSError:
+                    pass
+
+            reader = threading.Thread(target=_drain_log, daemon=True)
+            reader.start()
+            timed_out = False
+            try:
+                rc = proc.wait(timeout=eff_build_timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
                 try:
                     proc.kill()
                 except OSError:
                     pass
                 kill_user(uid)
-
-            timer = threading.Timer(context.build_timeout, _kill_timeout)
-            timer.start()
-            assert proc.stdout is not None
-            try:
-                while True:
-                    chunk = proc.stdout.read(65536)
-                    if not chunk:
-                        break
-                    if written < MAX_BUILD_LOG:
-                        take = chunk[: MAX_BUILD_LOG - written]
-                        log.write(take)
-                        written += len(take)
-                    elif not truncated:
-                        log.write(b"\n[build.log truncated at 16 MiB]\n")
-                        truncated = True
-                rc = proc.wait()
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                timed_out[0] = True
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
                 rc = -1
             finally:
-                timer.cancel()
-            if timed_out[0]:
+                kill_user(uid)
+                reader.join(timeout=2.0)
+            if timed_out:
+                if context.overall_deadline is not None and eff_build_timeout < context.build_timeout:
+                    raise EvaluationError("verifier overall deadline exceeded during build stage")
                 ok, why = False, "compile.sh timed out"
             else:
                 ok, why = rc == 0, f"compile.sh exit {rc}"

@@ -35,10 +35,15 @@ This criterion evaluates two complete, independent halves (each attributed to it
   bytes unchanged on disk with no committed edit at this checkpoint; attribute a changed digest here to
   Create rather than penalizing an earlier Instance mismatch twice) AND that exact-path `Title:Label` (`parent=.`) exists in
   compact `TITLE_TARGET_SUB` (authoritative even if verbose `TARGET_NODES_SUB` is clipped) with `script=NONE` on disk (while `title.gd` itself may already exist);
-  pressing `Ctrl+S` persists `SCENE_LOADABLE_SUB: True`, `TITLE_SCRIPT_BIND_OK_SUB: True` (verifying
+  pressing `Ctrl+S` persists `TITLE_SCRIPT_BIND_OK_SUB: True` under either full strict load
+  (`SCENE_LOADABLE_SUB: True`) OR the inspector's isolated missing-PackedScene recovery path
+  (`TITLE_RECOVERED_ONLY_SUB: True`, emitted only when an unresolved direct child PackedScene
+  dependency prevented strict load while stock Godot still recovered the main scene tree cleanly —
+  note that malformed `main.tscn` syntax or unrecoverable `Title` still fails, and the Instance Scene
+  half still strictly requires `SCENE_LOADABLE_SUB: True` and `SCENE_DEPS_CLEAN_SUB: True`), verifying
   direct `Title` script binding, physical source match without `.remap` redirection, and zero-arg
   constructibility independently of unrelated broken scripts or PackedScene instances inside
-  `AltMain`), and
+  `AltMain` or a broken direct child PackedScene link, and
   `script=res://title.gd` on exact-path `Title:Label` (`parent=.`) in compact `TITLE_TARGET_SUB`
   (authoritative even if verbose `TARGET_NODES_SUB` is clipped) of
   `/cua/bin/inspect demo_2d/main.tscn`, writes a syntactically valid, zero-arg-constructible direct

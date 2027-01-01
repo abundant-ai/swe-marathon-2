@@ -28,11 +28,13 @@ alter Output message counts):
   custom settings overrides if any — resolves via canonical path, relative path, or saved UID cache to
   `res://default_bus_layout.tres`),
   AND `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which
-  independently verifies via untouched startup `AudioServer` that `Master` bus 0 is untouched at `0 dB`
-  and bus 1 is named `{P:bus_name}`, unmuted, un-soloed, non-bypassed, routed to `Master` at `0 dB`,
-  and has enabled `eff0:AudioEffectReverb` with all default Reverb parameters matching `AudioEffectReverb.new()`
-  within float representation precision `1e-5`; verify reference also achieved `BUS_TARGET_OK_REF: True`
-  and retry reference if incomplete rather than downgrading a correct submission).
+  independently verifies via both the physical layout and untouched startup `AudioServer` that there
+  are EXACTLY two buses — `0: Master` untouched at `0 dB` with zero effects and `1: {P:bus_name}`,
+  unmuted, un-soloed, non-bypassed, routed to `Master` at `0 dB` — and EXACTLY ONE effect on bus 1,
+  enabled `eff0:AudioEffectReverb` with all default Reverb parameters matching `AudioEffectReverb.new()`
+  within float representation precision `1e-5`, rejecting extra buses or duplicate/additional effects;
+  verify reference also achieved `BUS_TARGET_OK_REF: True` and retry reference if incomplete rather
+  than downgrading a correct submission).
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and capture

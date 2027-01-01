@@ -19,8 +19,16 @@ This criterion evaluates two complete, independent halves:
   then pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits under `Box` in the Scene Tree
   while original `Title` remains under `Main`, (b) `{P:dup_name}` stays at the same global position
   as `Title` in the 2D viewport, and (c) post-save `/cua/bin/inspect demo_2d/main.tscn` reports
-  `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in
-  `DUP_TARGET_SUB` / bounded `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`,
+  `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, the original root-relative `Title` preserved
+  intact on disk (`TITLE_TARGET_SUB` showing `Title:Label(parent=.,...,vis=true,...,text='{P:title_text}')`
+  and `TARGET_NODES_SUB` showing `Title:Label(parent=.,...)` with `vis=true`, `vlayer=1`, `clipc=0`,
+  `mat=none`, `alpha=1`, `falpha=1`, `text='{P:title_text}'`, `vchars=all`, `lskip=0`, `vlines=1`,
+  `lclip=false`, `lpad=(0,0)`, `glyph=ok`, `gpos=(40,140)`, `size=(200,30)`, `scale=(1,1)`,
+  `rsize=(200,30)`, `cbasis=IDENTITY`, and `otxf=off` — explicitly rejecting
+  `Title:ABSENT` or collapsed/scaled original geometry even if the in-memory Scene Tree or overlaid duplicate looked right), `SCENE_TREE_PATHS_SUB` containing both
+  `Title:Label` and `Box/{P:dup_name}:Label`, AND the duplicate at `Box/{P:dup_name}` reported in
+  `DUP_TARGET_SUB` / bounded `TARGET_NODES_SUB` as `{P:dup_name}:Label(parent=Box,...)` (note: the
+  inspector prints the node basename `{P:dup_name}:Label` with `parent=Box`),
   drawable (`vis=true`, `vlayer=1`, `clipc=0`, default `mat=none` rejecting custom/inherited discard
   canvas materials, opaque effective `alpha=1` and resolved font `falpha=1` — catching transparent
   font/LabelSettings overrides, NOT `clipped=true`, `text='{P:title_text}'`, `vchars=all`, `lskip=0`,
@@ -54,6 +62,6 @@ missing named checkpoint in the judge payload as incomplete evidence, not an app
 '''
 levels = [
   "Neither complete half succeeds (both the Reparent half and the Class Help half fail one or more of their required checks, including overview content parity in Class Help).",
-  "Exactly one complete half succeeds (either the complete Reparent half including pre-save `EXACT_TO_SEED_SUB: True` and post-save exact-path drawable `Box/{P:dup_name}` geometry, OR the complete F1 Class Help half for `{P:help_class}` with matching top-level Description and top Properties/Methods summary rows), while the other half fails.",
+  "Exactly one complete half succeeds (either the complete Reparent half including pre-save `EXACT_TO_SEED_SUB: True`, post-save preserved original `Title:Label(parent=.,...)` rejecting `Title:ABSENT`, and post-save exact-path drawable `Box/{P:dup_name}` geometry, OR the complete F1 Class Help half for `{P:help_class}` with matching top-level Description and top Properties/Methods summary rows), while the other half fails.",
   "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` succeed matching the reference.",
 ]

@@ -107,7 +107,38 @@ expect_scene=0
 grep -q 'run/main_scene' "/cua/sub/$proj/project.godot" 2>/dev/null && expect_scene=1
 ready=0
 seen_win=""
+any_app_win=""
+any_app_ticks=0
+_find_sub_app_window() {
+  root_id=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xwininfo -root 2>/dev/null \
+    | awk '/Window id:/ {printf "%d", $4}')
+  # Enumerate mapped top-level application clients from the WM client list (supports untitled windows, never matches root/WM frames)
+  _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xprop -root _NET_CLIENT_LIST 2>/dev/null \
+    | sed -n 's/.*# //p' | tr ',' '\n' | tr -d ' ' | while read -r hexid; do
+        [ -n "$hexid" ] || continue
+        cand=$(printf '%d\n' "$hexid" 2>/dev/null || true)
+        [ -n "$cand" ] || continue
+        [ -n "$root_id" ] && [ "$cand" = "$root_id" ] && continue
+        mstate=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xwininfo -id "$cand" 2>/dev/null | awk -F': ' '/Map State:/ {print $2}')
+        [ "$mstate" = "IsViewable" ] || continue
+        cname=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool getwindowname "$cand" 2>/dev/null || true)
+        case "$cname" in
+          "SUBMISSION terminal"|"REFERENCE terminal") continue ;;
+        esac
+        wcls=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xprop -id "$cand" WM_CLASS 2>/dev/null || true)
+        case "$wcls" in
+          *XTerm*|*xterm*|*Openbox*|*openbox*|*xfce*|*Xfce*|*xfwm4*|*xfdesktop*) continue ;;
+        esac
+        gline=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool getwindowgeometry "$cand" 2>/dev/null | awk '/Geometry:/ {print $2}')
+        gw=${gline%x*}
+        gh=${gline#*x}
+        if [ -n "$gw" ] && [ -n "$gh" ] && [ "$gw" -ge 200 ] 2>/dev/null && [ "$gh" -ge 150 ] 2>/dev/null; then
+          echo "$cand"
+        fi
+      done | tail -1
+}
 for i in $(seq 1 40); do
+  # Title 'Godot Engine' is used only as a readiness hint, never as a prerequisite for clean-room editors
   w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
   if [ -n "$w" ]; then
     seen_win="$w"
@@ -119,14 +150,32 @@ for i in $(seq 1 40); do
       *".tscn - "*|*"(*) - "*)
         ready=1; break ;;
     esac
+  else
+    aw=$(_find_sub_app_window)
+    if [ -n "$aw" ]; then
+      if [ "$aw" = "$any_app_win" ]; then
+        any_app_ticks=$((any_app_ticks + 1))
+      else
+        any_app_win="$aw"
+        any_app_ticks=1
+      fi
+      # Accept any stable mapped non-terminal application window on :2 regardless of window title
+      if [ "$any_app_ticks" -ge 4 ]; then
+        w="$any_app_win"; ready=1; break
+      fi
+    else
+      any_app_win=""
+      any_app_ticks=0
+    fi
   fi
   sleep 0.5
 done
-if [ "$ready" = 0 ] && [ -n "$seen_win" ]; then
-  w="$seen_win"; ready=1
-fi
 if [ "$ready" = 0 ]; then
-  w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
+  # Only accept a window that is still mapped and qualifying at timeout (never promote vanished IDs)
+  w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
+  if [ -z "$w" ]; then
+    w=$(_find_sub_app_window)
+  fi
   [ -n "$w" ] && ready=1
 fi
 if [ "$ready" = 1 ]; then
@@ -328,6 +377,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key 
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect REL_PATH" \
   --judge-bash-output '^\s*/cua/bin/(inspect|run-submission|run-reference)([ \t]+[^;&|<>`$\n]+)?$' \
+  --judge-bash-output-chars 12000 \
   --evidence-reruns 1 \
   --unmeasured exclude --max-unmeasured-weight 0.2 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \

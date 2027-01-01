@@ -46,7 +46,11 @@ launch both on `demo_anim` and wait for `anim_scene.tscn` to settle; switch both
 keys, and initial `0.0` pose with viewport origin visible); set timeline cursor to `0.5` without
 panning/zooming (named screenshot `cua07_scrub_05` showing `Mover` at midpoint pose); change animation
 length spinbox to `2.0` and press `Enter` (`Return`) to commit; set cursor spinbox to `1.5` and press
-`Enter`; select `Mover`, set Inspector `Position.x` to `200` (`Enter`) and capture named screenshot
+`Enter`; select `Mover`, and if the 940×800 launcher width clips Inspector `Position` values or the
+Position key icon while Animation is open, move the Animation dock to the full-width bottom area (via
+its dock-position menu) and collapse the active central bottom panel or widen the Inspector divider
+(keeping Animation open and viewport zoom/axes unchanged) so `Mover:position`, `Position` values, and
+the Position key icon are all visible; set Inspector `Position.x` to `200` (`Enter`) and capture named screenshot
 `cua07_before_key` (showing cursor `1.5`, length `2.0`, `Mover` at `(200, 60)`, and 2 keys BEFORE
 clicking the key icon, because stock resets the cursor back to `0` upon key insertion); click the key
 icon next to `Position` WITHOUT saving yet (named screenshot `cua07_keys_presave` showing 3 keys on

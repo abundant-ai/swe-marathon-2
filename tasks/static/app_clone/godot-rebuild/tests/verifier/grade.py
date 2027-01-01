@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import errno
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -22,7 +24,11 @@ from .compare import (
     compare_file,
     compare_png,
     compare_text,
+    compare_xml,
+    extract_import_dests,
+    mask_import_terminal,
     mask_terminal,
+    mask_visual_terminal,
     validate_wav,
 )
 from .contracts import EvaluationError
@@ -39,7 +45,6 @@ _USER_ARTIFACT_EXTS = {".scn", ".res", ".glb", ".gltf", ".pck", ".tscn", ".tres"
 _USER_SKIP_DIRS = {".godot", "logs", "shader_cache", "vulkan"}
 _CROSS_BINARY_EXTS = {".scn", ".res", ".glb", ".gltf", ".translation"}
 _IMPORT_PRODUCT_EXTS = {".scn", ".res", ".mesh", ".ctex", ".sample", ".translation"}
-_DEST_FILE_RE = re.compile(r'"(res://\.godot/imported/[^"]+)"')
 _COMP_BIN_RE = re.compile(r"^user://(?:.*/)?c_(\d+)\.bin$")
 _X11_TOKEN_ALPHABET = "abcdeghjkmnpqrstuvwxyz"
 _STOCK_PROBE_LOCK = threading.Lock()
@@ -52,26 +57,42 @@ func _dump_mesh(m: Mesh) -> String:
 	var sc = m.get_surface_count()
 	var sinfo: Array[String] = []
 	for i in range(sc):
+		var pt: int = int(m.surface_get_primitive_type(i))
 		var arrs = m.surface_get_arrays(i)
 		var verts = arrs[Mesh.ARRAY_VERTEX] if arrs.size() > Mesh.ARRAY_VERTEX and arrs[Mesh.ARRAY_VERTEX] != null else PackedVector3Array()
 		var idxs = arrs[Mesh.ARRAY_INDEX] if arrs.size() > Mesh.ARRAY_INDEX and arrs[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 		var vcnt = verts.size()
 		var icnt = idxs.size()
+		var is_tri = (pt == Mesh.PRIMITIVE_TRIANGLES or pt == Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		var tri_idxs := PackedInt32Array()
+		if pt == Mesh.PRIMITIVE_TRIANGLES:
+			if icnt >= 3:
+				for t in range(0, icnt - 2, 3):
+					tri_idxs.append(idxs[t])
+					tri_idxs.append(idxs[t + 1])
+					tri_idxs.append(idxs[t + 2])
+			elif vcnt >= 3:
+				for t in range(0, vcnt - 2, 3):
+					tri_idxs.append(t)
+					tri_idxs.append(t + 1)
+					tri_idxs.append(t + 2)
+		elif pt == Mesh.PRIMITIVE_TRIANGLE_STRIP:
+			var scnt = icnt if icnt >= 3 else vcnt
+			for t in range(0, scnt - 2):
+				var a = idxs[t] if icnt >= 3 else t
+				var b = idxs[t + 1] if icnt >= 3 else (t + 1)
+				var c = idxs[t + 2] if icnt >= 3 else (t + 2)
+				if (t % 2) == 0:
+					tri_idxs.append(a); tri_idxs.append(b); tri_idxs.append(c)
+				else:
+					tri_idxs.append(b); tri_idxs.append(a); tri_idxs.append(c)
 		var svol := 0.0
 		var nsum := Vector3.ZERO
-		if icnt >= 3:
-			for t in range(0, icnt - 2, 3):
-				var v0: Vector3 = verts[idxs[t]]
-				var v1: Vector3 = verts[idxs[t + 1]]
-				var v2: Vector3 = verts[idxs[t + 2]]
-				var cr = (v1 - v0).cross(v2 - v0)
-				nsum += cr
-				svol += v0.dot(v1.cross(v2)) / 6.0
-		elif vcnt >= 3:
-			for t in range(0, vcnt - 2, 3):
-				var v0: Vector3 = verts[t]
-				var v1: Vector3 = verts[t + 1]
-				var v2: Vector3 = verts[t + 2]
+		if is_tri and tri_idxs.size() >= 3:
+			for t in range(0, tri_idxs.size() - 2, 3):
+				var v0: Vector3 = verts[tri_idxs[t]]
+				var v1: Vector3 = verts[tri_idxs[t + 1]]
+				var v2: Vector3 = verts[tri_idxs[t + 2]]
 				var cr = (v1 - v0).cross(v2 - v0)
 				nsum += cr
 				svol += v0.dot(v1.cross(v2)) / 6.0
@@ -82,15 +103,15 @@ func _dump_mesh(m: Mesh) -> String:
 		var has_t = tangs.size() >= 4
 		var has_uv = uvs.size() > 0
 		var use_idx = icnt >= 3
-		var tri_cnt = (icnt / 3) if use_idx else (vcnt / 3)
-		var corner_cnt = tri_cnt * 3
+		var tri_cnt = (tri_idxs.size() / 3) if is_tri else 0
+		var corner_cnt = tri_idxs.size() if is_tri else 0
 		var vn_s = "vn=none"
 		if has_n and corner_cnt > 0:
 			var nabs := Vector3.ZERO
 			var nvec := Vector3.ZERO
 			var nc := 0
 			for ci in range(corner_cnt):
-				var vi = idxs[ci] if use_idx else ci
+				var vi = tri_idxs[ci]
 				if vi >= 0 and vi < norms.size():
 					var nv: Vector3 = norms[vi]
 					nabs += Vector3(absf(nv.x), absf(nv.y), absf(nv.z))
@@ -98,9 +119,9 @@ func _dump_mesh(m: Mesh) -> String:
 					nc += 1
 			var ndot_sum := 0.0
 			for t in range(0, corner_cnt - 2, 3):
-				var i0 = idxs[t] if use_idx else t
-				var i1 = idxs[t + 1] if use_idx else (t + 1)
-				var i2 = idxs[t + 2] if use_idx else (t + 2)
+				var i0 = tri_idxs[t]
+				var i1 = tri_idxs[t + 1]
+				var i2 = tri_idxs[t + 2]
 				if i0 < vcnt and i1 < vcnt and i2 < vcnt and i0 < norms.size() and i1 < norms.size() and i2 < norms.size():
 					var fcr = (verts[i1] - verts[i0]).cross(verts[i2] - verts[i0])
 					ndot_sum += fcr.dot(norms[i0] + norms[i1] + norms[i2]) / 3.0
@@ -118,9 +139,9 @@ func _dump_mesh(m: Mesh) -> String:
 			var ba_sum := 0.0
 			var tb_cnt := 0
 			for t in range(0, corner_cnt - 2, 3):
-				var i0 = idxs[t] if use_idx else t
-				var i1 = idxs[t + 1] if use_idx else (t + 1)
-				var i2 = idxs[t + 2] if use_idx else (t + 2)
+				var i0 = tri_idxs[t]
+				var i1 = tri_idxs[t + 1]
+				var i2 = tri_idxs[t + 2]
 				if i0 < vcnt and i1 < vcnt and i2 < vcnt:
 					var e1: Vector3 = verts[i1] - verts[i0]
 					var e2: Vector3 = verts[i2] - verts[i0]
@@ -165,7 +186,7 @@ func _dump_mesh(m: Mesh) -> String:
 			var vcent := Vector3.ZERO
 			var valid_c := 0
 			for ci in range(corner_cnt):
-				var vi = idxs[ci] if use_idx else ci
+				var vi = tri_idxs[ci]
 				if vi >= 0 and vi < vcnt and vi < uvs.size():
 					var u: Vector2 = uvs[vi]
 					umin.x = minf(umin.x, u.x); umin.y = minf(umin.y, u.y)
@@ -179,7 +200,7 @@ func _dump_mesh(m: Mesh) -> String:
 				var uy_mom := Vector3.ZERO
 				var un_mom := Vector3.ZERO
 				for ci in range(corner_cnt):
-					var vi = idxs[ci] if use_idx else ci
+					var vi = tri_idxs[ci]
 					if vi >= 0 and vi < vcnt and vi < uvs.size():
 						var dv: Vector3 = verts[vi] - vcent
 						var uk: Vector2 = uvs[vi]
@@ -220,7 +241,8 @@ func _dump_mesh(m: Mesh) -> String:
 			]
 		elif smat != null:
 			mat_s = "mat=%s" % smat.get_class()
-		sinfo.append("tris=%d:vol=%.3f:n=%s:%s:%s:%s:%s" % [tri_cnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, tan_s, uv_s, mat_s])
+		var pt_norm = Mesh.PRIMITIVE_TRIANGLES if is_tri else pt
+		sinfo.append("pt=%d:tris=%d:vol=%.3f:n=%s:%s:%s:%s:%s" % [pt_norm, tri_cnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, tan_s, uv_s, mat_s])
 	return "%s aabb=%s|%s surfs=%d(%s)" % [
 		m.get_class(),
 		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
@@ -315,7 +337,13 @@ func _fmt_anim_val(v: Variant) -> String:
 func _dump_anim(a: Animation) -> String:
 	var tc = a.get_track_count()
 	var tinfo: Array[String] = []
-	var times = [0.0, a.length * 0.5, a.length]
+	var times: Array[float] = []
+	if a.length <= 0.0:
+		times.append(0.0)
+	else:
+		var n_steps: int = clampi(int(round(a.length * 60.0)), 30, 120)
+		for ti in range(n_steps + 1):
+			times.append(a.length * (float(ti) / float(n_steps)))
 	for t in range(tc):
 		var tt = a.track_get_type(t)
 		var tp = str(a.track_get_path(t))
@@ -382,6 +410,15 @@ func _dump_res_brief(r: Resource) -> String:
 		return _dump_anim(r)
 	if r is Texture2D:
 		return _dump_tex(r)
+	if r is AudioStreamWAV:
+		var wd: PackedByteArray = r.data
+		var whc = HashingContext.new()
+		whc.start(HashingContext.HASH_SHA256)
+		whc.update(wd)
+		return "AudioStreamWAV(fmt=%d,rate=%d,stereo=%d,loop=%d:%d..%d,bytes=%d,sha=%s)" % [
+			r.format, r.mix_rate, 1 if r.stereo else 0, r.loop_mode, r.loop_begin, r.loop_end,
+			wd.size(), whc.finish().hex_encode().substr(0, 16)
+		]
 	return _dump_generic_res(r, 0)
 
 func _fmt_prop_val(v: Variant, depth: int) -> String:
@@ -789,7 +826,10 @@ def _all_gltf_companions(files: dict[str, Path]) -> set[str]:
     out: set[str] = set()
     for rel, path in files.items():
         if not rel.startswith(("user://", "deleted://", "import_product://")) and rel.lower().endswith(".gltf"):
-            out |= _gltf_companion_uris(path, rel)
+            try:
+                out |= _gltf_companion_uris(path, rel)
+            except (OSError, ValueError, RecursionError):
+                pass
     return out
 
 
@@ -877,8 +917,12 @@ def _validate_gltf_document(
 
     MAX_ACCESSOR_COUNT = 1_000_000
 
-    def _is_int(v: object) -> bool:
-        return type(v) is int
+    def _as_json_int(v: object) -> int | None:
+        if type(v) is int:
+            return v
+        if type(v) is float and math.isfinite(v) and v.is_integer():
+            return int(v)
+        return None
 
     def _is_finite_num(v: object) -> bool:
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
@@ -901,8 +945,8 @@ def _validate_gltf_document(
             for bi, buf_obj in enumerate(buffers):
                 if not isinstance(buf_obj, dict):
                     return False
-                bl = buf_obj.get("byteLength")
-                if not _is_int(bl) or bl <= 0:
+                bl = _as_json_int(buf_obj.get("byteLength"))
+                if bl is None or bl <= 0:
                     return False
                 uri = buf_obj.get("uri")
                 if uri is None:
@@ -922,19 +966,20 @@ def _validate_gltf_document(
                 buf_declared_lens.append(bl)
 
         # 2. Validate bufferViews[] bounds against declared buffer byteLengths
+        norm_bvs: list[dict[str, int]] = []
         if buffer_views is not None:
             if not isinstance(buffer_views, list):
                 return False
             for bv in buffer_views:
                 if not isinstance(bv, dict):
                     return False
-                b_idx = bv.get("buffer")
-                bv_off = bv.get("byteOffset", 0)
-                bv_len = bv.get("byteLength")
+                b_idx = _as_json_int(bv.get("buffer"))
+                bv_off = _as_json_int(bv.get("byteOffset", 0))
+                bv_len = _as_json_int(bv.get("byteLength"))
                 if (
-                    not _is_int(b_idx)
-                    or not _is_int(bv_off)
-                    or not _is_int(bv_len)
+                    b_idx is None
+                    or bv_off is None
+                    or bv_len is None
                     or b_idx < 0
                     or b_idx >= len(buf_declared_lens)
                     or bv_off < 0
@@ -942,10 +987,296 @@ def _validate_gltf_document(
                     or bv_off + bv_len > buf_declared_lens[b_idx]
                 ):
                     return False
+                nbv: dict[str, int] = {"buffer": b_idx, "byteOffset": bv_off, "byteLength": bv_len}
                 if "byteStride" in bv:
-                    bs = bv["byteStride"]
-                    if not _is_int(bs) or bs < 4 or bs > 252 or (bs % 4) != 0:
+                    bs = _as_json_int(bv["byteStride"])
+                    if bs is None or bs < 4 or bs > 252 or (bs % 4) != 0:
                         return False
+                    nbv["byteStride"] = bs
+                norm_bvs.append(nbv)
+
+        # 2b. Validate every accessor's schema (componentType, type, normalized, byteOffset, bounds & decoded min/max)
+        comp_meta: dict[int, tuple[str, int, int | None, int | None]] = {
+            5120: ("b", 1, -128, 127),
+            5121: ("B", 1, 0, 255),
+            5122: ("h", 2, -32768, 32767),
+            5123: ("H", 2, 0, 65535),
+            5125: ("I", 4, 0, 4294967295),
+            5126: ("f", 4, None, None),
+        }
+        type_ncomp: dict[str, int] = {
+            "SCALAR": 1,
+            "VEC2": 2,
+            "VEC3": 3,
+            "VEC4": 4,
+            "MAT2": 4,
+            "MAT3": 9,
+            "MAT4": 16,
+        }
+        mat_dims: dict[str, int] = {"MAT2": 2, "MAT3": 3, "MAT4": 4}
+
+        def _decode_any_accessor(ac: dict) -> list[tuple[float | int, ...]] | None:
+            ct = _as_json_int(ac.get("componentType"))
+            ac_type = ac.get("type")
+            count = _as_json_int(ac.get("count"))
+            if ct is None or ct not in comp_meta or ac_type not in type_ncomp:
+                return None
+            if count is None or count <= 0 or count > MAX_ACCESSOR_COUNT:
+                return None
+            c_fmt, c_sz, _, _ = comp_meta[ct]
+            ncomp = type_ncomp[ac_type]
+            mdim = mat_dims.get(ac_type)
+            if mdim is not None:
+                col_bytes = mdim * c_sz
+                col_stride = (col_bytes + 3) & ~3
+                elem_bytes = (mdim - 1) * col_stride + col_bytes
+                col_fmt = "<" + (c_fmt * mdim)
+            else:
+                col_stride = 0
+                elem_bytes = c_sz * ncomp
+                col_fmt = "<" + (c_fmt * ncomp)
+
+            def _unpack_elem(buf: bytes, pos: int) -> tuple[float | int, ...] | None:
+                if mdim is not None:
+                    vals: list[float | int] = []
+                    for ci in range(mdim):
+                        vals.extend(struct.unpack_from(col_fmt, buf, pos + ci * col_stride))
+                    tup = tuple(vals)
+                else:
+                    tup = struct.unpack_from(col_fmt, buf, pos)
+                if ct == 5126 and not all(math.isfinite(float(x)) for x in tup):
+                    return None
+                return tup
+
+            if "bufferView" in ac and ac.get("bufferView") is not None:
+                bv_idx = _as_json_int(ac.get("bufferView"))
+                if bv_idx is None or bv_idx < 0 or bv_idx >= len(norm_bvs):
+                    return None
+                bv = norm_bvs[bv_idx]
+                b_idx = bv["buffer"]
+                raw_buf = buf_bytes_list[b_idx]
+                bv_off = bv["byteOffset"]
+                bv_len = bv["byteLength"]
+                bv_stride = bv.get("byteStride", elem_bytes)
+                ac_off = _as_json_int(ac.get("byteOffset", 0))
+                if ac_off is None or ac_off < 0 or (ac_off % c_sz) != 0 or bv_stride < elem_bytes:
+                    return None
+                if (bv_off + ac_off) % c_sz != 0:
+                    return None
+                if ac_off + (count - 1) * bv_stride + elem_bytes > bv_len:
+                    return None
+                start = bv_off + ac_off
+                if start + (count - 1) * bv_stride + elem_bytes > len(raw_buf):
+                    return None
+                out: list[tuple[float | int, ...]] = []
+                for vi in range(count):
+                    tup = _unpack_elem(raw_buf, start + vi * bv_stride)
+                    if tup is None:
+                        return None
+                    out.append(tup)
+            else:
+                if "byteOffset" in ac:
+                    return None
+                zero_v: float | int = 0.0 if ct == 5126 else 0
+                out = [(zero_v,) * ncomp] * count
+
+            sparse = ac.get("sparse")
+            if sparse is not None:
+                if not isinstance(sparse, dict):
+                    return None
+                scount = _as_json_int(sparse.get("count"))
+                s_idx_d = sparse.get("indices")
+                s_val_d = sparse.get("values")
+                if (
+                    scount is None
+                    or scount <= 0
+                    or scount > count
+                    or not isinstance(s_idx_d, dict)
+                    or not isinstance(s_val_d, dict)
+                    or not norm_bvs
+                ):
+                    return None
+                ibv_i = _as_json_int(s_idx_d.get("bufferView"))
+                vbv_i = _as_json_int(s_val_d.get("bufferView"))
+                ict = _as_json_int(s_idx_d.get("componentType"))
+                i_ac_off = _as_json_int(s_idx_d.get("byteOffset", 0))
+                v_ac_off = _as_json_int(s_val_d.get("byteOffset", 0))
+                fmt_map = {5121: ("<B", 1), 5123: ("<H", 2), 5125: ("<I", 4)}
+                if (
+                    ibv_i is None
+                    or vbv_i is None
+                    or i_ac_off is None
+                    or v_ac_off is None
+                    or i_ac_off < 0
+                    or v_ac_off < 0
+                    or ict is None
+                    or ict not in fmt_map
+                    or ibv_i < 0
+                    or ibv_i >= len(norm_bvs)
+                    or vbv_i < 0
+                    or vbv_i >= len(norm_bvs)
+                ):
+                    return None
+                ibv, vbv = norm_bvs[ibv_i], norm_bvs[vbv_i]
+                if "byteStride" in ibv or "byteStride" in vbv:
+                    return None
+                ifmt, isz = fmt_map[ict]
+                if (i_ac_off % isz) != 0 or (v_ac_off % c_sz) != 0:
+                    return None
+                if i_ac_off + scount * isz > ibv["byteLength"] or v_ac_off + scount * elem_bytes > vbv["byteLength"]:
+                    return None
+                ibuf = buf_bytes_list[ibv["buffer"]]
+                vbuf = buf_bytes_list[vbv["buffer"]]
+                ioff = ibv["byteOffset"] + i_ac_off
+                voff = vbv["byteOffset"] + v_ac_off
+                if ioff + scount * isz > len(ibuf) or voff + scount * elem_bytes > len(vbuf):
+                    return None
+                prev_idx = -1
+                for si in range(scount):
+                    idx_v = struct.unpack_from(ifmt, ibuf, ioff + si * isz)[0]
+                    if idx_v >= count or idx_v <= prev_idx:
+                        return None
+                    prev_idx = idx_v
+                    tup = _unpack_elem(vbuf, voff + si * elem_bytes)
+                    if tup is None:
+                        return None
+                    out[idx_v] = tup
+            return out
+
+        if accessors is not None:
+            if not isinstance(accessors, list):
+                return False
+            for ac in accessors:
+                if not isinstance(ac, dict):
+                    return False
+                ct = _as_json_int(ac.get("componentType"))
+                ac_type = ac.get("type")
+                count = _as_json_int(ac.get("count"))
+                if ct is None or ct not in comp_meta or ac_type not in type_ncomp:
+                    return False
+                if count is None or count <= 0 or count > MAX_ACCESSOR_COUNT:
+                    return False
+                norm_flag = ac.get("normalized", False)
+                if type(norm_flag) is not bool:
+                    return False
+                if norm_flag and ct not in (5120, 5121, 5122, 5123):
+                    return False
+                _, _, c_lo, c_hi = comp_meta[ct]
+                ncomp = type_ncomp[ac_type]
+                has_min = "min" in ac
+                has_max = "max" in ac
+                if has_min or has_max:
+                    dmin_raw = ac.get("min")
+                    dmax_raw = ac.get("max")
+                    for b_present, b_raw in ((has_min, dmin_raw), (has_max, dmax_raw)):
+                        if not b_present:
+                            continue
+                        if (
+                            not isinstance(b_raw, list)
+                            or len(b_raw) != ncomp
+                            or not all(_is_finite_num(v) for v in b_raw)
+                        ):
+                            return False
+                        if c_lo is not None and c_hi is not None:
+                            for v in b_raw:
+                                fv = float(v)
+                                if not fv.is_integer() or fv < c_lo or fv > c_hi:
+                                    return False
+                    if has_min and has_max:
+                        assert isinstance(dmin_raw, list) and isinstance(dmax_raw, list)
+                        for k in range(ncomp):
+                            if float(dmin_raw[k]) > float(dmax_raw[k]) + (1e-6 if ct == 5126 else 0.0):
+                                return False
+                    vals = _decode_any_accessor(ac)
+                    if vals is None:
+                        return False
+                    for k in range(ncomp):
+                        act_min_k = min(float(v[k]) for v in vals)
+                        act_max_k = max(float(v[k]) for v in vals)
+                        tol_k = max(1e-4, 1e-4 * max(abs(act_min_k), abs(act_max_k))) if ct == 5126 else 0.0
+                        if has_min:
+                            assert isinstance(dmin_raw, list)
+                            if abs(float(dmin_raw[k]) - act_min_k) > tol_k:
+                                return False
+                        if has_max:
+                            assert isinstance(dmax_raw, list)
+                            if abs(float(dmax_raw[k]) - act_max_k) > tol_k:
+                                return False
+
+        # 2c. Validate glTF 2.0 animation samplers (time bounds, strictly increasing non-negative times, interpolation enum) and channels (valid sampler/target, unique (node, path))
+        animations = parsed.get("animations")
+        if animations is not None:
+            if not isinstance(animations, list):
+                return False
+            nodes_list = parsed.get("nodes")
+            valid_interps = {"LINEAR", "STEP", "CUBICSPLINE"}
+            valid_paths = {"translation", "rotation", "scale", "weights"}
+            for anim in animations:
+                if not isinstance(anim, dict):
+                    return False
+                samplers = anim.get("samplers")
+                if samplers is not None and not isinstance(samplers, list):
+                    return False
+                if isinstance(samplers, list):
+                    if not isinstance(accessors, list):
+                        return False
+                    for smp in samplers:
+                        if not isinstance(smp, dict):
+                            return False
+                        interp = smp.get("interpolation", "LINEAR")
+                        if type(interp) is not str or interp not in valid_interps:
+                            return False
+                        inp = _as_json_int(smp.get("input"))
+                        if inp is None or inp < 0 or inp >= len(accessors):
+                            return False
+                        iac = accessors[inp]
+                        if (
+                            not isinstance(iac, dict)
+                            or iac.get("type") != "SCALAR"
+                            or _as_json_int(iac.get("componentType")) != 5126
+                            or "min" not in iac
+                            or "max" not in iac
+                        ):
+                            return False
+                        t_vals = _decode_any_accessor(iac)
+                        if t_vals is None or not t_vals:
+                            return False
+                        times = [float(v[0]) for v in t_vals]
+                        if any((not math.isfinite(t)) or t < 0.0 for t in times):
+                            return False
+                        if any(not (times[i] > times[i - 1]) for i in range(1, len(times))):
+                            return False
+                channels = anim.get("channels")
+                if channels is not None:
+                    if not isinstance(channels, list):
+                        return False
+                    seen_targets: set[tuple[int, str]] = set()
+                    nsmp = len(samplers) if isinstance(samplers, list) else 0
+                    for ch in channels:
+                        if not isinstance(ch, dict):
+                            return False
+                        s_idx = _as_json_int(ch.get("sampler"))
+                        if s_idx is None or s_idx < 0 or s_idx >= nsmp:
+                            return False
+                        tgt = ch.get("target")
+                        if not isinstance(tgt, dict):
+                            return False
+                        tpath = tgt.get("path")
+                        if type(tpath) is not str or tpath not in valid_paths:
+                            return False
+                        if "node" in tgt:
+                            n_idx = _as_json_int(tgt.get("node"))
+                            if (
+                                n_idx is None
+                                or not isinstance(nodes_list, list)
+                                or n_idx < 0
+                                or n_idx >= len(nodes_list)
+                            ):
+                                return False
+                            key_np = (n_idx, tpath)
+                            if key_np in seen_targets:
+                                return False
+                            seen_targets.add(key_np)
 
         if meshes is None:
             return True
@@ -958,30 +1289,25 @@ def _validate_gltf_document(
 
         def _decode_vec_f32_accessor(ac: dict, ncomp: int) -> list[tuple[float, ...]] | None:
             want_type = f"VEC{ncomp}"
-            if ac.get("type") != want_type or ac.get("componentType") != 5126:
+            if ac.get("type") != want_type or _as_json_int(ac.get("componentType")) != 5126:
                 return None
-            count = ac.get("count")
-            if not _is_int(count) or count <= 0 or count > MAX_ACCESSOR_COUNT:
+            count = _as_json_int(ac.get("count"))
+            if count is None or count <= 0 or count > MAX_ACCESSOR_COUNT:
                 return None
             elem_bytes = 4 * ncomp
             fmt = "<" + ("f" * ncomp)
-            bv_idx = ac.get("bufferView")
-            if bv_idx is not None:
-                if (
-                    not _is_int(bv_idx)
-                    or not isinstance(buffer_views, list)
-                    or bv_idx < 0
-                    or bv_idx >= len(buffer_views)
-                ):
+            if "bufferView" in ac and ac.get("bufferView") is not None:
+                bv_idx = _as_json_int(ac.get("bufferView"))
+                if bv_idx is None or bv_idx < 0 or bv_idx >= len(norm_bvs):
                     return None
-                bv = buffer_views[bv_idx]
+                bv = norm_bvs[bv_idx]
                 b_idx = bv["buffer"]
                 raw_buf = buf_bytes_list[b_idx]
-                bv_off = bv.get("byteOffset", 0)
+                bv_off = bv["byteOffset"]
                 bv_len = bv["byteLength"]
                 bv_stride = bv.get("byteStride", elem_bytes)
-                ac_off = ac.get("byteOffset", 0)
-                if not _is_int(ac_off) or ac_off < 0 or (ac_off % 4) != 0 or bv_stride < elem_bytes:
+                ac_off = _as_json_int(ac.get("byteOffset", 0))
+                if ac_off is None or ac_off < 0 or (ac_off % 4) != 0 or bv_stride < elem_bytes:
                     return None
                 if ac_off + (count - 1) * bv_stride + elem_bytes > bv_len:
                     return None
@@ -1001,39 +1327,40 @@ def _validate_gltf_document(
             if sparse is not None:
                 if not isinstance(sparse, dict):
                     return None
-                scount = sparse.get("count")
+                scount = _as_json_int(sparse.get("count"))
                 s_idx_d = sparse.get("indices")
                 s_val_d = sparse.get("values")
                 if (
-                    not _is_int(scount)
+                    scount is None
                     or scount <= 0
                     or scount > count
                     or not isinstance(s_idx_d, dict)
                     or not isinstance(s_val_d, dict)
-                    or not isinstance(buffer_views, list)
+                    or not norm_bvs
                 ):
                     return None
-                ibv_i = s_idx_d.get("bufferView")
-                vbv_i = s_val_d.get("bufferView")
-                ict = s_idx_d.get("componentType")
-                i_ac_off = s_idx_d.get("byteOffset", 0)
-                v_ac_off = s_val_d.get("byteOffset", 0)
+                ibv_i = _as_json_int(s_idx_d.get("bufferView"))
+                vbv_i = _as_json_int(s_val_d.get("bufferView"))
+                ict = _as_json_int(s_idx_d.get("componentType"))
+                i_ac_off = _as_json_int(s_idx_d.get("byteOffset", 0))
+                v_ac_off = _as_json_int(s_val_d.get("byteOffset", 0))
                 fmt_map = {5121: ("<B", 1), 5123: ("<H", 2), 5125: ("<I", 4)}
                 if (
-                    not _is_int(ibv_i)
-                    or not _is_int(vbv_i)
-                    or not _is_int(i_ac_off)
-                    or not _is_int(v_ac_off)
+                    ibv_i is None
+                    or vbv_i is None
+                    or i_ac_off is None
+                    or v_ac_off is None
                     or i_ac_off < 0
                     or v_ac_off < 0
+                    or ict is None
                     or ict not in fmt_map
                     or ibv_i < 0
-                    or ibv_i >= len(buffer_views)
+                    or ibv_i >= len(norm_bvs)
                     or vbv_i < 0
-                    or vbv_i >= len(buffer_views)
+                    or vbv_i >= len(norm_bvs)
                 ):
                     return None
-                ibv, vbv = buffer_views[ibv_i], buffer_views[vbv_i]
+                ibv, vbv = norm_bvs[ibv_i], norm_bvs[vbv_i]
                 if "byteStride" in ibv or "byteStride" in vbv:
                     return None
                 ifmt, isz = fmt_map[ict]
@@ -1043,8 +1370,8 @@ def _validate_gltf_document(
                     return None
                 ibuf = buf_bytes_list[ibv["buffer"]]
                 vbuf = buf_bytes_list[vbv["buffer"]]
-                ioff = ibv.get("byteOffset", 0) + i_ac_off
-                voff = vbv.get("byteOffset", 0) + v_ac_off
+                ioff = ibv["byteOffset"] + i_ac_off
+                voff = vbv["byteOffset"] + v_ac_off
                 if ioff + scount * isz > len(ibuf) or voff + scount * elem_bytes > len(vbuf):
                     return None
                 prev_idx = -1
@@ -1074,8 +1401,8 @@ def _validate_gltf_document(
                     continue
                 pos_count: int | None = None
                 if "POSITION" in attrs:
-                    p_idx = attrs["POSITION"]
-                    if not _is_int(p_idx) or p_idx < 0 or p_idx >= len(accessors):
+                    p_idx = _as_json_int(attrs["POSITION"])
+                    if p_idx is None or p_idx < 0 or p_idx >= len(accessors):
                         return False
                     ac = accessors[p_idx]
                     if not isinstance(ac, dict):
@@ -1106,8 +1433,8 @@ def _validate_gltf_document(
                         if abs(dmin[i] - act_min[i]) > tol or abs(dmax[i] - act_max[i]) > tol:
                             return False
                 if "NORMAL" in attrs:
-                    n_idx = attrs["NORMAL"]
-                    if not _is_int(n_idx) or n_idx < 0 or n_idx >= len(accessors):
+                    n_idx = _as_json_int(attrs["NORMAL"])
+                    if n_idx is None or n_idx < 0 or n_idx >= len(accessors):
                         return False
                     nac = accessors[n_idx]
                     if not isinstance(nac, dict):
@@ -1122,8 +1449,8 @@ def _validate_gltf_document(
                         if abs(nmag - 1.0) > 0.05:
                             return False
                 if "TANGENT" in attrs:
-                    t_idx = attrs["TANGENT"]
-                    if not _is_int(t_idx) or t_idx < 0 or t_idx >= len(accessors):
+                    t_idx = _as_json_int(attrs["TANGENT"])
+                    if t_idx is None or t_idx < 0 or t_idx >= len(accessors):
                         return False
                     tac = accessors[t_idx]
                     if not isinstance(tac, dict):
@@ -1175,7 +1502,7 @@ def _validate_gltf_json_file(path: Path) -> bool:
     """Validate a text .gltf JSON document's UTF-8 encoding, asset.version == '2.0', buffers, POSITION bounds, and TANGENT handedness."""
     try:
         parsed = json.loads(path.read_bytes().decode("utf-8", errors="strict"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
         return False
     return _validate_gltf_document(parsed, base_dir=path.parent, bin_chunk=None)
 
@@ -1215,7 +1542,7 @@ def _validate_glb_container(path: Path) -> bool:
             try:
                 decoded = chunk.decode("utf-8", errors="strict")
                 parsed = json.loads(decoded)
-            except (UnicodeDecodeError, json.JSONDecodeError):
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
                 return False
             if not _validate_gltf_asset_version(parsed):
                 return False
@@ -1276,19 +1603,17 @@ def _stock_semantic_dump(
                 ep.write_text(etxt, encoding="utf-8")
         suf = artifact.suffix.lower()
         if import_root is not None and import_root.is_dir():
-            for imp_f in import_root.rglob("*.import"):
-                if imp_f.is_file() and not imp_f.is_symlink():
-                    rel_imp = imp_f.relative_to(import_root)
-                    dst_imp = proj / rel_imp
-                    dst_imp.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(imp_f, dst_imp)
-            imp_dir = import_root / ".godot" / "imported"
-            if imp_dir.is_dir():
-                dst_imp_dir = proj / ".godot" / "imported"
-                dst_imp_dir.mkdir(parents=True, exist_ok=True)
-                for prod_f in imp_dir.iterdir():
-                    if prod_f.is_file() and not prod_f.is_symlink():
-                        shutil.copyfile(prod_f, dst_imp_dir / prod_f.name)
+            for cur_root, dirs, fnames in os.walk(import_root, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if not (Path(cur_root) / d).is_symlink())
+                for fn in sorted(fnames):
+                    src_f = Path(cur_root) / fn
+                    if src_f.is_file() and not src_f.is_symlink():
+                        rel_p = src_f.relative_to(import_root)
+                        if rel_p.as_posix() in ("project.godot", "inspect_artifact.gd"):
+                            continue
+                        dst_p = proj / rel_p
+                        dst_p.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(src_f, dst_p)
             rel_art = artifact.relative_to(import_root).as_posix()
             target_arg = f"res://{rel_art}"
         else:
@@ -1647,28 +1972,44 @@ class RunOutput:
     files: dict[str, Path]  # relative path -> private copy inside out_dir
     elapsed: float
     timed_out: bool = False
+    deadline_clamped: bool = False
     pre_elapsed: float = 0.0
     main_elapsed: float = 0.0
     x11_delivered: bool = True
+    has_pre: bool = False
+    pre_stdout: str = ""
+    pre_stderr: str = ""
+
+
+def _is_user_exec(path: Path) -> bool:
+    """Return True iff path exists and has the owner-executable permission bit set."""
+    try:
+        return bool(path.stat().st_mode & stat.S_IXUSR)
+    except OSError:
+        return False
 
 
 def _copy_regular_nofollow(src: Path, dst: Path) -> bool:
     """Copy a regular file without following symlinks, without blocking on FIFOs, enforcing MAX_FILE_BYTES."""
+    if "\x00" in str(src) or "\x00" in str(dst):
+        return False
     try:
         if not stat.S_ISREG(src.lstat().st_mode):
             return False
         fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
+    except (OSError, ValueError):
         return False
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
             os.close(fd)
             return False
+        is_exec = bool(st.st_mode & stat.S_IXUSR)
         dst.parent.mkdir(parents=True, exist_ok=True)
         with os.fdopen(fd, "rb") as rf, dst.open("wb") as wf:
             fd = -1
             shutil.copyfileobj(rf, wf, 1024 * 1024)
+        os.chmod(dst, 0o700 if is_exec else 0o600)
         return True
     except OSError:
         if fd >= 0:
@@ -1677,6 +2018,42 @@ def _copy_regular_nofollow(src: Path, dst: Path) -> bool:
             except OSError:
                 pass
         return False
+
+
+_USER_ROOT_SENTINEL = ".verifier_user_root"
+_USER_FALLBACK_SKIP_EXTS = {".uid", ".cfg", ".log", ".lock", ".tmp"}
+
+
+def _write_bounded_marker(marker_dir: Path, tag: str, payload: bytes) -> Path:
+    """Write a bounded-length marker file so arbitrarily long logical keys never hit ENAMETOOLONG."""
+    marker_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(tag.encode("utf-8", errors="replace")).hexdigest()[:32]
+    mp = marker_dir / f"m_{digest}.marker"
+    mp.write_bytes(payload)
+    return mp
+
+
+def _find_user_root_by_sentinel(root: Path) -> Path | None:
+    """Locate a regular non-symlink .verifier_user_root sentinel strictly contained inside root."""
+    if not root.is_dir() or root.is_symlink():
+        return None
+    try:
+        root_res = root.resolve()
+    except OSError:
+        return None
+    for cur_root, dirs, fnames in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not (Path(cur_root) / d).is_symlink())
+        if _USER_ROOT_SENTINEL in fnames:
+            cand = Path(cur_root) / _USER_ROOT_SENTINEL
+            try:
+                if not stat.S_ISREG(cand.lstat().st_mode):
+                    continue
+                cand_dir_res = cand.parent.resolve()
+                cand_dir_res.relative_to(root_res)
+                return cand.parent
+            except (OSError, ValueError):
+                continue
+    return None
 
 
 def _collect_new_files(
@@ -1689,23 +2066,43 @@ def _collect_new_files(
     grade_av: bool = False,
     home: Path | None = None,
     collect_user: bool = False,
+    allow_home_user_fallback: bool = False,
     collect_import_products: bool = False,
     collect_files: list[str] | None = None,
 ) -> dict[str, Path]:
-    """Collect new, modified, and deleted project files, plus user:// and referenced .import products."""
+    """Collect new, modified, and deleted project files, plus logical user:// and referenced .import products."""
     found: dict[str, Path] = {}
-    if collect_files:
+    proj_dest = dest / "proj"
+    if collect_files is not None:
         for req_rel in collect_files:
             p = work / req_rel
-            dst = dest / req_rel
+            dst = proj_dest / req_rel
             if _copy_regular_nofollow(p, dst):
                 found[req_rel] = dst
         return found
+
+    work_user_root = _find_user_root_by_sentinel(work)
+    work_user_subdir: Path | None = None
+    if work_user_root is not None:
+        try:
+            if work_user_root.resolve() != work.resolve():
+                work_user_subdir = work_user_root.resolve()
+        except OSError:
+            work_user_subdir = None
+
     present_rels: set[str] = set()
     for root, dirs, fnames in os.walk(work, followlinks=False):
         dirs[:] = [d for d in dirs if d != ".godot"]
         for fn in fnames:
+            if fn == _USER_ROOT_SENTINEL:
+                continue
             p = Path(root) / fn
+            if work_user_subdir is not None:
+                try:
+                    p.parent.resolve().relative_to(work_user_subdir)
+                    continue
+                except (OSError, ValueError):
+                    pass
             rel = str(p.relative_to(work))
             present_rels.add(rel)
             if isinstance(initial, dict):
@@ -1719,14 +2116,7 @@ def _collect_new_files(
             # Skip auto-generated random .uid sidecars
             if suf == ".uid":
                 continue
-            # Prevent blank movie PNGs from diluting audio_dsp, and silent WAVs from diluting visual-only movie cases,
-            # while paired audiovisual cases (grade_av=True) grade both PNG and WAV simultaneously.
-            if mode.startswith("movie_") and not grade_av:
-                if family == "audio_dsp" and suf != ".wav":
-                    continue
-                if family != "audio_dsp" and suf == ".wav":
-                    continue
-            dst = dest / rel
+            dst = proj_dest / rel
             if _copy_regular_nofollow(p, dst):
                 found[rel] = dst
 
@@ -1734,15 +2124,15 @@ def _collect_new_files(
     if isinstance(initial, dict):
         for rel in sorted(initial):
             if rel not in present_rels and not rel.startswith(".godot/") and not rel.endswith(".uid"):
-                marker = dest / "_deleted_" / rel
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.write_bytes(b"DELETED")
+                marker = _write_bounded_marker(dest / "_deleted_", rel, b"DELETED")
                 found[f"deleted://{rel}"] = marker
 
     # Collect imported products referenced by *.import sidecars keyed by (sidecar, role_idx, ext)
-    # rather than raw cache filename, while still rejecting dangling paths and unreferenced outputs.
+    # while preserving their relative hierarchy under proj_dest and accepting normalized .godot/ paths.
     if collect_import_products:
-        referenced_names: set[str] = set()
+        referenced_rels: set[str] = set()
+        referenced_dirs: set[Path] = set()
+        promoted_proj_rels: set[str] = set()
         for rel, imp_path in sorted(found.items()):
             if not rel.endswith(".import"):
                 continue
@@ -1750,57 +2140,176 @@ def _collect_new_files(
                 imp_txt = imp_path.read_text(errors="replace")
             except OSError:
                 continue
-            seen_uris: list[str] = []
-            for res_uri in _DEST_FILE_RE.findall(imp_txt):
-                if res_uri not in seen_uris:
-                    seen_uris.append(res_uri)
-            for role_idx, res_uri in enumerate(seen_uris):
-                rel_prod = res_uri.removeprefix("res://")
-                prod_src = work / rel_prod
-                prod_name = Path(rel_prod).name
-                prod_ext = Path(rel_prod).suffix.lower()
-                referenced_names.add(prod_name)
+            dest_entries, _ = extract_import_dests(imp_txt)
+            role_idx = 0
+            for res_uri, norm_rel, is_cache in dest_entries:
+                if norm_rel is None:
+                    dangling_marker = _write_bounded_marker(
+                        dest / "_dangling_import_", f"{rel}#{role_idx}:invalid:{res_uri}", b"DANGLING"
+                    )
+                    found[f"dangling_import://{rel}#{role_idx}.invalid"] = dangling_marker
+                    role_idx += 1
+                    continue
+                prod_ext = Path(norm_rel).suffix.lower()
+                prod_src = work / norm_rel
+                if not is_cache:
+                    # Non-cache destination (e.g. res://strings.en.translation) stays as an ordinary project file;
+                    # flag only if the referenced target is missing or not a regular file.
+                    try:
+                        ok_proj = stat.S_ISREG(prod_src.lstat().st_mode)
+                    except OSError:
+                        ok_proj = False
+                    if not ok_proj:
+                        dangling_marker = _write_bounded_marker(
+                            dest / "_dangling_import_", f"{rel}#{role_idx}:missing:{res_uri}", b"DANGLING"
+                        )
+                        found[f"dangling_import://{rel}#{role_idx}{prod_ext}"] = dangling_marker
+                        role_idx += 1
+                    continue
+                referenced_rels.add(norm_rel)
+                if norm_rel.startswith(".godot/"):
+                    referenced_dirs.add(prod_src.parent)
+                else:
+                    # Remapped cache product stored outside .godot/ (e.g. res://cache/model.scn):
+                    # promote to logical import_product:// and avoid double-counting as an ordinary project file.
+                    promoted_proj_rels.add(norm_rel)
                 prod_key = f"import_product://{rel}#{role_idx}{prod_ext}"
-                prod_dst = dest / ".godot" / "imported" / prod_name
+                prod_dst = proj_dest / norm_rel
                 if _copy_regular_nofollow(prod_src, prod_dst):
                     found[prod_key] = prod_dst
                 else:
-                    dangling_marker = dest / "_dangling_import_" / f"{rel.replace('/', '_')}_{role_idx}"
-                    dangling_marker.parent.mkdir(parents=True, exist_ok=True)
-                    dangling_marker.write_bytes(b"DANGLING")
+                    dangling_marker = _write_bounded_marker(
+                        dest / "_dangling_import_", f"{rel}#{role_idx}:missing:{res_uri}", b"DANGLING"
+                    )
                     found[f"dangling_import://{rel}#{role_idx}{prod_ext}"] = dangling_marker
+                role_idx += 1
+        for prel in promoted_proj_rels:
+            found.pop(prel, None)
         imported_dir = work / ".godot" / "imported"
+        scan_roots: list[Path] = []
         if imported_dir.is_dir() and not imported_dir.is_symlink():
-            for item in sorted(imported_dir.iterdir()):
-                if item.is_symlink() or not item.is_file():
-                    continue
-                if item.name in referenced_names:
-                    continue
-                # Stock Godot writes internal .md5 reimport bookkeeping hashes for every imported source
-                if item.suffix.lower() == ".md5":
-                    continue
-                unref_marker = dest / "_unref_import_" / item.name
-                unref_marker.parent.mkdir(parents=True, exist_ok=True)
-                unref_marker.write_bytes(b"UNREFERENCED")
-                found[f"unreferenced_import://{item.name}"] = unref_marker
+            scan_roots.append(imported_dir)
+        for rdir in sorted(referenced_dirs):
+            if (
+                rdir.is_dir()
+                and not rdir.is_symlink()
+                and rdir != (work / ".godot")
+                and not any(rdir == sr or sr in rdir.parents for sr in scan_roots)
+            ):
+                scan_roots.append(rdir)
+        seen_unref: set[str] = set()
+        for sroot in scan_roots:
+            is_std_imported = sroot == imported_dir
+            for cur_root, dirs, fnames in os.walk(sroot, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if not (Path(cur_root) / d).is_symlink())
+                for fn in sorted(fnames):
+                    item = Path(cur_root) / fn
+                    if item.is_symlink() or not item.is_file():
+                        continue
+                    rel_item = item.relative_to(work).as_posix()
+                    if rel_item in referenced_rels or rel_item in seen_unref:
+                        continue
+                    suf_i = item.suffix.lower()
+                    if suf_i == ".md5":
+                        continue
+                    if not is_std_imported and suf_i not in _IMPORT_PRODUCT_EXTS:
+                        continue
+                    seen_unref.add(rel_item)
+                    unref_key = rel_item.removeprefix(".godot/imported/") if rel_item.startswith(".godot/imported/") else rel_item
+                    unref_marker = _write_bounded_marker(dest / "_unref_import_", rel_item, b"UNREFERENCED")
+                    found[f"unreferenced_import://{unref_key}"] = unref_marker
 
-    if home is not None:
-        userdata_root = home / ".local/share/godot/app_userdata"
-        if userdata_root.is_dir() and not userdata_root.is_symlink():
-            for root, dirs, fnames in os.walk(userdata_root, followlinks=False):
-                dirs[:] = [d for d in dirs if d not in _USER_SKIP_DIRS]
-                for fn in fnames:
-                    p = Path(root) / fn
-                    suf = p.suffix.lower()
-                    if suf == ".uid":
-                        continue
-                    if not collect_user and suf not in _USER_ARTIFACT_EXTS:
-                        continue
-                    rel_u = str(p.relative_to(userdata_root))
-                    key = f"user://{rel_u}"
-                    dst = dest / "_user_" / rel_u
-                    if _copy_regular_nofollow(p, dst):
-                        found[key] = dst
+    def _collect_from_user_root(u_root: Path, *, strip_single_app_dir: bool = False) -> bool:
+        collected_pairs: list[tuple[Path, Path]] = []
+        for cur_root, dirs, fnames in os.walk(u_root, followlinks=False):
+            dirs[:] = [d for d in dirs if d not in _USER_SKIP_DIRS]
+            for fn in fnames:
+                if fn == _USER_ROOT_SENTINEL:
+                    continue
+                p = Path(cur_root) / fn
+                suf = p.suffix.lower()
+                if suf == ".uid":
+                    continue
+                if not collect_user and suf not in _USER_ARTIFACT_EXTS:
+                    continue
+                collected_pairs.append((p, p.relative_to(u_root)))
+        if not collected_pairs:
+            return False
+        strip_prefix: str | None = None
+        if strip_single_app_dir:
+            first_parts = {rel_p.parts[0] for _, rel_p in collected_pairs if len(rel_p.parts) >= 2}
+            if len(first_parts) == 1 and all(len(rel_p.parts) >= 2 for _, rel_p in collected_pairs):
+                strip_prefix = next(iter(first_parts))
+        any_copied = False
+        for p, rel_p in collected_pairs:
+            eff_rel = Path(*rel_p.parts[1:]) if strip_prefix is not None else rel_p
+            rel_u = eff_rel.as_posix()
+            key = f"user://{rel_u}"
+            dst = dest / "_user_" / eff_rel
+            if _copy_regular_nofollow(p, dst):
+                found[key] = dst
+                any_copied = True
+        return any_copied
+
+    user_collected = False
+    if home is not None and home.is_dir() and not home.is_symlink():
+        sentinel_root = _find_user_root_by_sentinel(home)
+        if sentinel_root is not None:
+            user_collected = _collect_from_user_root(sentinel_root, strip_single_app_dir=False)
+        else:
+            userdata_root = home / ".local/share/godot/app_userdata"
+            if userdata_root.is_dir() and not userdata_root.is_symlink():
+                user_collected = _collect_from_user_root(userdata_root, strip_single_app_dir=True)
+            if not user_collected and (collect_user or allow_home_user_fallback):
+                # Fallback for clean-room engines storing user:// under an alternate directory inside fresh HOME
+                # (restricted to cases that actually use user:// so unrelated scratch/config files in HOME are never misgraded).
+                cfg_godot = (home / ".config" / "godot").resolve()
+                fallback_files: list[Path] = []
+                for cur_root, dirs, fnames in os.walk(home, followlinks=False):
+                    cur_p = Path(cur_root)
+                    pruned: list[str] = []
+                    for d in dirs:
+                        if d in _USER_SKIP_DIRS or d == ".cache":
+                            continue
+                        try:
+                            if (cur_p / d).resolve() == cfg_godot:
+                                continue
+                        except OSError:
+                            continue
+                        pruned.append(d)
+                    dirs[:] = pruned
+                    for fn in fnames:
+                        if fn == _USER_ROOT_SENTINEL:
+                            continue
+                        p = cur_p / fn
+                        suf = p.suffix.lower()
+                        if suf in _USER_FALLBACK_SKIP_EXTS:
+                            continue
+                        if not collect_user and suf not in _USER_ARTIFACT_EXTS:
+                            continue
+                        try:
+                            if not stat.S_ISREG(p.lstat().st_mode):
+                                continue
+                        except OSError:
+                            continue
+                        fallback_files.append(p)
+                if fallback_files:
+                    parent_strs = [str(p.parent) for p in fallback_files]
+                    common_dir = Path(os.path.commonpath(parent_strs))
+                    try:
+                        common_dir.resolve().relative_to(home.resolve())
+                    except (OSError, ValueError):
+                        common_dir = home
+                    for p in fallback_files:
+                        eff_rel = p.relative_to(common_dir)
+                        rel_u = eff_rel.as_posix()
+                        key = f"user://{rel_u}"
+                        dst = dest / "_user_" / eff_rel
+                        if _copy_regular_nofollow(p, dst):
+                            found[key] = dst
+                            user_collected = True
+    if not user_collected and work_user_root is not None:
+        _collect_from_user_root(work_user_root, strip_single_app_dir=False)
     return found
 
 
@@ -1865,15 +2374,20 @@ def _stage_case(
 
 
 def _read_capped(stream, limit: int, out_buf: list[bytes]) -> None:
+    """Drain stream incrementally via read1/os.read so bytes written before EOF are never lost to inherited pipe holders."""
     total = 0
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            break
-        if total < limit:
-            take = chunk[: limit - total]
-            out_buf.append(take)
-            total += len(take)
+    read1 = getattr(stream, "read1", None)
+    try:
+        while True:
+            chunk = read1(65536) if read1 is not None else stream.read(65536)
+            if not chunk:
+                break
+            if total < limit:
+                take = chunk[: limit - total]
+                out_buf.append(take)
+                total += len(take)
+    except (OSError, ValueError):
+        pass
 
 
 def _drive_x11_actions(
@@ -1888,42 +2402,80 @@ def _drive_x11_actions(
 ) -> None:
     """Inject real X11 window focus, pointer, keyboard, and swapchain-capture events into a running game window."""
     xenv = {"PATH": "/usr/bin:/bin", "DISPLAY": display, "LC_ALL": "C"}
-    win_id = ""
-    deadline = time.monotonic() + 30.0
-    pid_grace = time.monotonic() + 4.0
-    while not stop_evt.is_set() and time.monotonic() < deadline:
-        ids: list[str] = []
-        if proc_pid is not None:
-            rp = subprocess.run(
-                ["xdotool", "search", "--onlyvisible", "--pid", str(proc_pid)],
-                env=xenv, capture_output=True, text=True, timeout=5, check=False,
-            )
-            ids = [line.strip() for line in rp.stdout.splitlines() if line.strip()]
-        if not ids and (proc_pid is None or time.monotonic() >= pid_grace):
-            r = subprocess.run(
-                ["xdotool", "search", "--onlyvisible", "--name", "."],
-                env=xenv, capture_output=True, text=True, timeout=5, check=False,
-            )
-            ids = [line.strip() for line in r.stdout.splitlines() if line.strip()]
-        if ids:
-            win_id = ids[-1]
-            break
-        stop_evt.wait(0.2)
+
+    def _find_visible_window(max_wait: float, pid_grace_s: float = 4.0) -> str:
+        t_start = time.monotonic()
+        deadline = t_start + max_wait
+        pid_grace = t_start + min(pid_grace_s, max_wait)
+        while not stop_evt.is_set() and time.monotonic() < deadline:
+            ids: list[str] = []
+            if proc_pid is not None:
+                rp = subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--pid", str(proc_pid)],
+                    env=xenv, capture_output=True, text=True, timeout=5, check=False,
+                )
+                ids = [line.strip() for line in rp.stdout.splitlines() if line.strip()]
+            if not ids and (proc_pid is None or time.monotonic() >= pid_grace):
+                r = subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", "."],
+                    env=xenv, capture_output=True, text=True, timeout=5, check=False,
+                )
+                ids = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+            if ids:
+                return ids[-1]
+            stop_evt.wait(0.15)
+        return ""
+
+    def _focus_or_refresh(cur_wid: str) -> str:
+        wid = cur_wid
+        for _attempt in range(3):
+            if stop_evt.is_set():
+                return ""
+            if wid:
+                foc_rc = subprocess.run(
+                    ["xdotool", "windowfocus", "--sync", wid],
+                    env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                ).returncode
+                if foc_rc == 0:
+                    return wid
+            wid = _find_visible_window(3.0, pid_grace_s=1.0)
+            if not wid:
+                return ""
+        return ""
+
+    # Process any leading wait_file readiness handshakes BEFORE selecting and focusing the game window
+    idx_act = 0
+    had_leading_wait = False
+    while idx_act < len(actions):
+        parts0 = actions[idx_act].split()
+        if len(parts0) == 2 and parts0[0] == "wait_file" and work_dir is not None:
+            had_leading_wait = True
+            marker_p = work_dir / Path(parts0[1]).name
+            w_deadline = time.monotonic() + 45.0
+            while not stop_evt.is_set() and time.monotonic() < w_deadline:
+                if marker_p.is_file():
+                    break
+                stop_evt.wait(0.05)
+            if stop_evt.is_set() or not marker_p.is_file():
+                status["events_sent"] = False
+                return
+            idx_act += 1
+            continue
+        break
+
+    win_id = _find_visible_window(30.0, pid_grace_s=1.0 if had_leading_wait else 3.0)
     if not win_id or stop_evt.is_set():
         return
     status["window_mapped"] = True
-    # Give the engine a brief moment to finish _ready() and focus setup
-    stop_evt.wait(0.8)
+    # Give the engine a brief moment to settle focus after window mapping / readiness
+    stop_evt.wait(0.15 if had_leading_wait else 0.8)
     if stop_evt.is_set():
         return
-    foc_rc = subprocess.run(
-        ["xdotool", "windowfocus", "--sync", win_id],
-        env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
-    ).returncode
-    if foc_rc != 0:
+    win_id = _focus_or_refresh(win_id)
+    if not win_id:
         return
     delivered_any = False
-    for act in actions:
+    for act in actions[idx_act:]:
         if stop_evt.is_set():
             break
         parts = act.split()
@@ -1939,6 +2491,12 @@ def _drive_x11_actions(
                 if marker_p.is_file():
                     break
                 stop_evt.wait(0.05)
+            if stop_evt.is_set() or not marker_p.is_file():
+                status["events_sent"] = False
+                return
+            fresh_wid = _find_visible_window(2.0, pid_grace_s=0.5)
+            if fresh_wid and fresh_wid != win_id:
+                win_id = _focus_or_refresh(fresh_wid) or fresh_wid
         elif op == "capture" and len(parts) == 2 and capture_dir is not None and captured_files is not None:
             fname = Path(parts[1]).name
             cap_root = capture_dir / "__x11_captures"
@@ -1948,6 +2506,14 @@ def _drive_x11_actions(
                 ["import", "-window", win_id, str(dst)],
                 env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
             ).returncode
+            if rc != 0:
+                fresh_wid = _find_visible_window(2.0, pid_grace_s=0.5)
+                if fresh_wid:
+                    win_id = fresh_wid
+                    rc = subprocess.run(
+                        ["import", "-window", win_id, str(dst)],
+                        env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+                    ).returncode
             if rc == 0 and dst.is_file() and dst.stat().st_size > 0:
                 captured_files[f"x11://{fname}"] = dst
                 delivered_any = True
@@ -1956,6 +2522,14 @@ def _drive_x11_actions(
                 ["xdotool", "mousemove", "--window", win_id, parts[1], parts[2], "click", "1"],
                 env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
             ).returncode
+            if rc != 0:
+                fresh_wid = _focus_or_refresh("")
+                if fresh_wid:
+                    win_id = fresh_wid
+                    rc = subprocess.run(
+                        ["xdotool", "mousemove", "--window", win_id, parts[1], parts[2], "click", "1"],
+                        env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                    ).returncode
             if rc == 0:
                 delivered_any = True
         elif op == "type":
@@ -1976,6 +2550,13 @@ def _drive_x11_actions(
     status["events_sent"] = delivered_any
 
 
+def _case_mentions_user_uri(case: dict) -> bool:
+    """Return True if a case's staged text files or CLI args reference user://."""
+    if any("user://" in str(a) for a in case.get("args", [])) or any("user://" in str(a) for a in case.get("pre_args", [])):
+        return True
+    return any(isinstance(v, str) and "user://" in v for v in case.get("files", {}).values())
+
+
 def _run_one(
     binary: Path,
     case: dict,
@@ -1990,24 +2571,30 @@ def _run_one(
     display: str | None,
     timeout: float,
     pre_timeout: float | None = None,
+    hard_deadline: float | None = None,
     seed_files: dict[str, Path] | None = None,
     x11_token: str = "",
     gdsuite_sentinel: tuple[int, int, int] | None = None,
+    allow_exec_fail: bool = False,
 ) -> RunOutput:
+    tmpdir = home.parent / f"{home.name}_tmp"
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
+    shutil.rmtree(tmpdir, ignore_errors=True)
     shutil.rmtree(out_dir, ignore_errors=True)
     home.mkdir(parents=True, exist_ok=True)
+    tmpdir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     args, initial = _stage_case(case, work, data, seed_files=seed_files, gdsuite_sentinel=gdsuite_sentinel)
     if uid is not None:
-        subprocess.run(["chown", "-R", f"{uid}:{uid}", str(work), str(home)], check=True)
+        subprocess.run(["chown", "-R", f"{uid}:{uid}", str(work), str(home), str(tmpdir)], check=True)
         os.chmod(work, 0o700)
         os.chmod(home, 0o700)
+        os.chmod(tmpdir, 0o700)
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
-        "TMPDIR": str(home),
+        "TMPDIR": str(tmpdir),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_DATA_HOME": str(home / ".local/share"),
         "LC_ALL": "C.UTF-8",
@@ -2038,9 +2625,24 @@ def _run_one(
         timed_out = [False]
         stop_evt = threading.Event()
         x11_status = {"window_mapped": False, "events_sent": False}
-        proc = subprocess.Popen(
-            [*cmd_prefix, *step_args], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **who,
-        )
+        try:
+            proc = subprocess.Popen(
+                [*cmd_prefix, *step_args],
+                cwd=work,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                **who,
+            )
+        except OSError as exc:
+            if (
+                allow_exec_fail
+                and len(cmd_prefix) == 1
+                and exc.errno in (errno.ENOEXEC, errno.ENOENT, errno.EACCES, errno.EISDIR, errno.ENOTDIR)
+            ):
+                return 126, b"", f"exec failed: {exc}\n".encode("utf-8", errors="replace"), False, False, {}
+            raise
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
         assert proc.stdout is not None and proc.stderr is not None
@@ -2059,9 +2661,11 @@ def _run_one(
             )
             t_x11.start()
 
-        def _on_timeout() -> None:
-            timed_out[0] = True
-            stop_evt.set()
+        def _kill_descendants() -> None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
             try:
                 proc.kill()
             except OSError:
@@ -2069,79 +2673,186 @@ def _run_one(
             if uid is not None:
                 kill_user(uid)
 
-        timer = threading.Timer(max(1.0, step_timeout), _on_timeout)
+        state_lock = threading.Lock()
+        completed = [False]
+
+        def _on_timeout() -> None:
+            with state_lock:
+                if completed[0]:
+                    return
+                timed_out[0] = True
+            stop_evt.set()
+            _kill_descendants()
+
+        timer = threading.Timer(max(0.01, step_timeout), _on_timeout)
         timer.start()
         try:
             step_rc = proc.wait()
         finally:
-            stop_evt.set()
+            # Record completion and disarm the invocation timer atomically so bounded cleanup
+            # (stream draining / descendant reaping) can never retroactively mark a finished run timed out.
+            with state_lock:
+                completed[0] = True
             timer.cancel()
-            t_out.join(timeout=5)
-            t_err.join(timeout=5)
+            stop_evt.set()
+            drain_deadline = time.monotonic() + 2.5
+            if hard_deadline is not None:
+                drain_deadline = min(drain_deadline, hard_deadline)
+            t_out.join(timeout=min(0.25, max(0.0, drain_deadline - time.monotonic())))
+            t_err.join(timeout=min(0.1, max(0.0, drain_deadline - time.monotonic())))
+            if t_out.is_alive() or t_err.is_alive() or uid is not None:
+                _kill_descendants()
+                t_out.join(timeout=min(1.5, max(0.15, drain_deadline - time.monotonic())))
+                t_err.join(timeout=min(1.0, max(0.15, drain_deadline - time.monotonic())))
+            if t_out.is_alive():
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+                t_out.join(timeout=0.5)
+            if t_err.is_alive():
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+                t_err.join(timeout=0.5)
             if t_x11 is not None:
                 t_x11.join(timeout=5)
-        if uid is not None:
-            kill_user(uid)
         x11_ok = True if not (x11_actions and display) else (x11_status["window_mapped"] and x11_status["events_sent"])
-        return step_rc, b"".join(out_chunks), b"".join(err_chunks), timed_out[0], x11_ok, x11_captured
+        return step_rc, b"".join(list(out_chunks)), b"".join(list(err_chunks)), timed_out[0], x11_ok, x11_captured
 
     t0 = time.monotonic()
     pre_elapsed = 0.0
     pre_args = [a.replace("{WORK}", str(work)) for a in case.get("pre_args", [])]
     grade_av = bool(case.get("grade_av", False))
     collect_user = bool(case.get("collect_user", False))
+    allow_home_user_fallback = collect_user or _case_mentions_user_uri(case)
     collect_import_products = bool(case.get("collect_import_products", False))
-    collect_files = case.get("collect_files") or None
-    if pre_args:
-        t_pre = time.monotonic()
-        pre_lim = pre_timeout if pre_timeout is not None else timeout
-        pre_rc, pre_out, pre_err, pre_to, _, _ = _exec_step(pre_args, pre_lim)
-        pre_elapsed = time.monotonic() - t_pre
-        if pre_to:
-            return RunOutput(-1, "", "", {}, time.monotonic() - t0, True, pre_elapsed=pre_elapsed, main_elapsed=0.0)
-        if pre_rc != 0:
-            files = _collect_new_files(
-                work, initial, out_dir, family=case["family"], mode=case["mode"],
-                grade_av=grade_av, home=home, collect_user=collect_user,
-                collect_import_products=collect_import_products,
-                collect_files=collect_files,
-            )
-            return RunOutput(
-                pre_rc,
-                pre_out.decode("utf-8", errors="replace"),
-                pre_err.decode("utf-8", errors="replace"),
-                files,
-                time.monotonic() - t0,
-                False,
-                pre_elapsed=pre_elapsed,
-                main_elapsed=0.0,
-            )
+    collect_files = case.get("collect_files")
+    pre_import_files: dict[str, Path] = {}
+    has_pre = False
+    pre_stdout_s = ""
+    pre_stderr_s = ""
+    try:
+        if pre_args:
+            t_pre = time.monotonic()
+            pre_lim = pre_timeout if pre_timeout is not None else timeout
+            pre_clamped = False
+            if hard_deadline is not None:
+                rem_pre = hard_deadline - t_pre
+                if rem_pre <= 0.0:
+                    return RunOutput(-1, "", "", {}, 0.0, True, deadline_clamped=True, pre_elapsed=0.0, main_elapsed=0.0)
+                if rem_pre < pre_lim:
+                    pre_lim = rem_pre
+                    pre_clamped = True
+            pre_rc, pre_out, pre_err, pre_to, _, _ = _exec_step(pre_args, pre_lim)
+            pre_elapsed = time.monotonic() - t_pre
+            if pre_to:
+                return RunOutput(
+                    -1, "", "", {}, time.monotonic() - t0, True,
+                    deadline_clamped=pre_clamped, pre_elapsed=pre_elapsed, main_elapsed=0.0,
+                )
+            has_pre = True
+            pre_stdout_s = pre_out.decode("utf-8", errors="replace")
+            pre_stderr_s = pre_err.decode("utf-8", errors="replace")
+            if pre_rc != 0:
+                files = _collect_new_files(
+                    work, initial, out_dir, family=case["family"], mode=case["mode"],
+                    grade_av=grade_av, home=home, collect_user=collect_user,
+                    allow_home_user_fallback=allow_home_user_fallback,
+                    collect_import_products=collect_import_products,
+                    collect_files=collect_files,
+                )
+                return RunOutput(
+                    pre_rc,
+                    pre_stdout_s,
+                    pre_stderr_s,
+                    files,
+                    time.monotonic() - t0,
+                    False,
+                    pre_elapsed=pre_elapsed,
+                    main_elapsed=0.0,
+                    has_pre=True,
+                    pre_stdout=pre_stdout_s,
+                    pre_stderr=pre_stderr_s,
+                )
+            # Snapshot standalone --import sidecars, referenced cache products, AND non-cache import destinations
+            # (e.g. csv_translation .translation outputs) BEFORE running playback/verification.
+            if collect_import_products:
+                pre_snap = _collect_new_files(
+                    work, initial, out_dir / "_pre_import", family=case["family"], mode=case["mode"],
+                    grade_av=grade_av, home=home, collect_user=False,
+                    allow_home_user_fallback=False,
+                    collect_import_products=True, collect_files=None,
+                )
+                pre_noncache_targets: set[str] = set()
+                for pk, pp in pre_snap.items():
+                    if pk.endswith(".import"):
+                        try:
+                            dests, _ = extract_import_dests(pp.read_text(errors="replace"))
+                            for _, nr, is_cache in dests:
+                                if nr is not None and not is_cache:
+                                    pre_noncache_targets.add(nr)
+                        except OSError:
+                            pass
+                for pk, pp in pre_snap.items():
+                    if (
+                        pk.endswith(".import")
+                        or pk.startswith(("import_product://", "dangling_import://", "unreferenced_import://"))
+                        or pk in pre_noncache_targets
+                    ):
+                        pre_import_files[f"pre_import::{pk}"] = pp
 
-    t_main = time.monotonic()
-    x11_actions = case.get("x11_actions") or None
-    rc, out_b, err_b, step_to, x11_ok, x11_captured = _exec_step(args, timeout, x11_actions=x11_actions)
-    main_elapsed = time.monotonic() - t_main
-    elapsed = time.monotonic() - t0
-    if step_to:
-        return RunOutput(-1, "", "", {}, elapsed, True, pre_elapsed=pre_elapsed, main_elapsed=main_elapsed, x11_delivered=False)
-    files = _collect_new_files(
-        work, initial, out_dir, family=case["family"], mode=case["mode"],
-        grade_av=grade_av, home=home, collect_user=collect_user,
-        collect_import_products=collect_import_products,
-        collect_files=collect_files,
-    )
-    files.update(x11_captured)
-    return RunOutput(
-        rc,
-        out_b.decode("utf-8", errors="replace"),
-        err_b.decode("utf-8", errors="replace"),
-        files,
-        elapsed,
-        False,
-        pre_elapsed=pre_elapsed,
-        main_elapsed=main_elapsed,
-        x11_delivered=x11_ok,
-    )
+        t_main = time.monotonic()
+        main_lim = timeout
+        main_clamped = False
+        if hard_deadline is not None:
+            rem_main = hard_deadline - t_main
+            if rem_main <= 0.0:
+                return RunOutput(
+                    -1, "", "", {}, time.monotonic() - t0, True,
+                    deadline_clamped=True, pre_elapsed=pre_elapsed, main_elapsed=0.0, x11_delivered=False,
+                    has_pre=has_pre, pre_stdout=pre_stdout_s, pre_stderr=pre_stderr_s,
+                )
+            if rem_main < main_lim:
+                main_lim = rem_main
+                main_clamped = True
+        x11_actions = case.get("x11_actions") or None
+        rc, out_b, err_b, step_to, x11_ok, x11_captured = _exec_step(args, main_lim, x11_actions=x11_actions)
+        main_elapsed = time.monotonic() - t_main
+        elapsed = time.monotonic() - t0
+        if step_to:
+            return RunOutput(
+                -1, "", "", {}, elapsed, True,
+                deadline_clamped=main_clamped, pre_elapsed=pre_elapsed, main_elapsed=main_elapsed, x11_delivered=False,
+                has_pre=has_pre, pre_stdout=pre_stdout_s, pre_stderr=pre_stderr_s,
+            )
+        files = _collect_new_files(
+            work, initial, out_dir, family=case["family"], mode=case["mode"],
+            grade_av=grade_av, home=home, collect_user=collect_user,
+            allow_home_user_fallback=allow_home_user_fallback,
+            collect_import_products=collect_import_products,
+            collect_files=collect_files,
+        )
+        if pre_import_files:
+            files.update(pre_import_files)
+        files.update(x11_captured)
+        return RunOutput(
+            rc,
+            out_b.decode("utf-8", errors="replace"),
+            err_b.decode("utf-8", errors="replace"),
+            files,
+            elapsed,
+            False,
+            pre_elapsed=pre_elapsed,
+            main_elapsed=main_elapsed,
+            x11_delivered=x11_ok,
+            has_pre=has_pre,
+            pre_stdout=pre_stdout_s,
+            pre_stderr=pre_stderr_s,
+        )
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def _start_xvfb(disp_num: int) -> subprocess.Popen:
@@ -2196,6 +2907,8 @@ class GoldSpec:
     seed_files: dict[str, Path] = field(default_factory=dict)
     x11_token: str = ""
     gdsuite_sentinel: tuple[int, int, int] | None = None
+    empty_visual_terminal_gate: bool = False
+    empty_pre_terminal_gate: bool = False
 
 
 def _check_gold_evidence(case: dict, ra: RunOutput, rb: RunOutput) -> str | None:
@@ -2248,6 +2961,16 @@ def _available_sub_uids(primary_uid: int) -> list[int]:
     return uids
 
 
+def _xml_fast_equal(pa: Path, pb: Path) -> bool:
+    """Fast-path byte-equality check for XML files, falling back to structural compare_xml."""
+    try:
+        if pa.read_bytes() == pb.read_bytes():
+            return True
+    except OSError:
+        return False
+    return compare_xml(pa, pb)
+
+
 def _run_gold_case(
     idx: int,
     case: dict,
@@ -2256,6 +2979,7 @@ def _run_gold_case(
     run_root: Path,
     wrap_setarch: list[str],
     disp_slot: int,
+    hard_deadline: float | None = None,
 ) -> GoldSpec | dict:
     cid = case["id"]
     fam = case["family"]
@@ -2283,7 +3007,7 @@ def _run_gold_case(
                 seed_out = _run_one(
                     gold_bin, seed_gen, data, seed_work, seed_home, seed_dir,
                     uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
-                    timeout=gold_timeout, pre_timeout=gold_timeout,
+                    timeout=gold_timeout, pre_timeout=gold_timeout, hard_deadline=hard_deadline,
                 )
                 if seed_out.timed_out or seed_out.rc != 0:
                     return {
@@ -2312,13 +3036,15 @@ def _run_gold_case(
             ra = _run_one(
                 gold_bin, case, data, gold_work, gold_home, gold_a_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
-                timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
+                timeout=gold_timeout, pre_timeout=gold_timeout, hard_deadline=hard_deadline,
+                seed_files=seed_files or None,
                 x11_token=x11_token, gdsuite_sentinel=gdsuite_sentinel,
             )
             rb = _run_one(
                 gold_bin, case, data, gold_work, gold_home, gold_b_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
-                timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
+                timeout=gold_timeout, pre_timeout=gold_timeout, hard_deadline=hard_deadline,
+                seed_files=seed_files or None,
                 x11_token=x11_token, gdsuite_sentinel=gdsuite_sentinel,
             )
             if ra.timed_out or rb.timed_out or ra.rc != rb.rc or not ra.x11_delivered or not rb.x11_delivered:
@@ -2341,6 +3067,22 @@ def _run_gold_case(
             pck_launch_dumps: dict[str, tuple[str, str]] = {}
             unstable = 0
             total_gold_comps = 0
+            empty_vt_gate = False
+            empty_pre_gate = False
+            if case.get("pre_args") and ra.has_pre and rb.has_pre:
+                pout_a, perr_a = mask_import_terminal(ra.pre_stdout, ra.pre_stderr, str(gold_work), str(gold_bin), str(gold_home))
+                pout_b, perr_b = mask_import_terminal(rb.pre_stdout, rb.pre_stderr, str(gold_work), str(gold_bin), str(gold_home))
+                if not (
+                    compare_text(pout_a, pout_b, rel_tol=rel_tol, abs_tol=abs_tol)
+                    and compare_text(perr_a, perr_b, rel_tol=rel_tol, abs_tol=abs_tol)
+                ):
+                    total_gold_comps += 1
+                    unstable += 1
+                elif pout_a or perr_a or pout_b or perr_b:
+                    total_gold_comps += 1
+                    components.append(("pre_terminal", ((pout_a, perr_a), (pout_b, perr_b))))
+                else:
+                    empty_pre_gate = True
             if not case["mode"].startswith("movie_") and case["mode"] != "editor_gui":
                 total_gold_comps += 1
                 out_a = mask_terminal(ra.stdout, str(gold_work), str(gold_bin), str(gold_home))
@@ -2353,11 +3095,65 @@ def _run_gold_case(
                     components.append(("terminal", ((out_a, err_a), (out_b, err_b))))
                 else:
                     unstable += 1
+            else:
+                vout_a, verr_a = mask_visual_terminal(ra.stdout, ra.stderr, str(gold_work), str(gold_bin), str(gold_home))
+                vout_b, verr_b = mask_visual_terminal(rb.stdout, rb.stderr, str(gold_work), str(gold_bin), str(gold_home))
+                if not (
+                    compare_text(vout_a, vout_b, rel_tol=rel_tol, abs_tol=abs_tol)
+                    and compare_text(verr_a, verr_b, rel_tol=rel_tol, abs_tol=abs_tol)
+                ):
+                    total_gold_comps += 1
+                    unstable += 1
+                elif vout_a or verr_a or vout_b or verr_b:
+                    total_gold_comps += 1
+                    components.append(("visual_terminal", ((vout_a, verr_a), (vout_b, verr_b))))
+                else:
+                    # Gold produced no deterministic terminal content: gate artifact credit on silence/no-errors without awarding no-op credit
+                    empty_vt_gate = True
 
             all_rels = sorted(set(ra.files.keys()) | set(rb.files.keys()))
+            grade_av = bool(case.get("grade_av", False))
+            if case["mode"].startswith("movie_") and not grade_av:
+                sec_ext = ".png" if fam == "audio_dsp" else ".wav"
+                ra_sec = sorted(k for k in ra.files if not k.startswith(("user://", "deleted://", "import_product://", "dangling_import://", "unreferenced_import://", "pre_import::")) and k.lower().endswith(sec_ext))
+                rb_sec = sorted(k for k in rb.files if not k.startswith(("user://", "deleted://", "import_product://", "dangling_import://", "unreferenced_import://", "pre_import::")) and k.lower().endswith(sec_ext))
+                if ra_sec or rb_sec:
+                    total_gold_comps += 1
+                    if ra_sec == rb_sec and all(
+                        compare_file(ra.files[k], rb.files[k], str(gold_work), str(gold_work), rel_tol=rel_tol, abs_tol=abs_tol)
+                        for k in ra_sec
+                    ):
+                        components.append(("secondary_stream", (sec_ext, [(k, ra.files[k], rb.files[k]) for k in ra_sec])))
+                    else:
+                        unstable += 1
+                    sec_set = set(ra_sec) | set(rb_sec)
+                    all_rels = [k for k in all_rels if k not in sec_set]
+            xml_tree_prefix = str(case.get("collect_xml_tree", "")).strip("/")
+            if xml_tree_prefix:
+                xp = xml_tree_prefix + "/"
+                ra_xmls = sorted(k for k in ra.files if k.startswith(xp) and k.lower().endswith(".xml"))
+                rb_xmls = sorted(k for k in rb.files if k.startswith(xp) and k.lower().endswith(".xml"))
+                total_gold_comps += 1
+                if ra_xmls and ra_xmls == rb_xmls:
+                    components.append(("xml_manifest", ra_xmls))
+                    buckets: list[list[tuple[str, Path, Path]]] = [[] for _ in range(8)]
+                    for xi, xrel in enumerate(ra_xmls):
+                        buckets[xi % 8].append((xrel, ra.files[xrel], rb.files[xrel]))
+                    for bi, items in enumerate(buckets):
+                        if not items:
+                            continue
+                        total_gold_comps += 1
+                        if all(_xml_fast_equal(pa_x, pb_x) for _, pa_x, pb_x in items):
+                            components.append(("xml_bucket", (bi, items)))
+                        else:
+                            unstable += 1
+                else:
+                    unstable += 1
+                all_rels = [k for k in all_rels if not (k.startswith(xp) and k.lower().endswith(".xml"))]
             custom_cross = case.get("cross_verify_script")
             verify_pck_launch = bool(case.get("verify_pack_launch", False))
             verify_comp_user = bool(case.get("verify_compressed_user", False))
+            verify_exec_mode = bool(case.get("verify_exec_mode", False))
             gltf_companions_gold = _all_gltf_companions(ra.files) | _all_gltf_companions(rb.files)
             for rel in all_rels:
                 if rel in gltf_companions_gold:
@@ -2369,15 +3165,32 @@ def _run_gold_case(
                 if pa is None or pb is None:
                     unstable += 1
                     continue
-                if rel.startswith(("dangling_import://", "unreferenced_import://")):
+                logical_rel = rel.removeprefix("pre_import::")
+                if logical_rel.startswith(("dangling_import://", "unreferenced_import://")):
                     unstable += 1
                     continue
-                if rel.startswith("deleted://"):
+                if logical_rel.startswith("deleted://"):
                     components.append(("file", (rel, pa, pb)))
                     continue
-                if rel.startswith("import_product://") and _is_elf(gold_bin):
-                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, import_root=gold_a_dir)
-                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, import_root=gold_b_dir)
+                if logical_rel.startswith("import_product://") and _is_elf(gold_bin):
+                    if hard_deadline is not None and time.monotonic() >= hard_deadline:
+                        return {
+                            "id": cid, "family": fam, "graded": False,
+                            "reason": "overall_deadline_exceeded", "unstable": 1, "gold_comps": 1,
+                        }
+                    s_lim = (
+                        min(45.0, max(1.0, hard_deadline - time.monotonic()))
+                        if hard_deadline is not None
+                        else 45.0
+                    )
+                    imp_root_a = (gold_a_dir / "_pre_import" / "proj") if rel.startswith("pre_import::") else (gold_a_dir / "proj")
+                    imp_root_b = (gold_b_dir / "_pre_import" / "proj") if rel.startswith("pre_import::") else (gold_b_dir / "proj")
+                    da = _stock_semantic_dump(
+                        gold_bin, pa, custom_script=custom_cross, import_root=imp_root_a, timeout=s_lim
+                    )
+                    db = _stock_semantic_dump(
+                        gold_bin, pb, custom_script=custom_cross, import_root=imp_root_b, timeout=s_lim
+                    )
                     if da is not None and db is not None and compare_text(da, db, rel_tol=rel_tol, abs_tol=abs_tol):
                         cross_dumps[rel] = (da, db)
                         components.append(("file", (rel, pa, pb)))
@@ -2395,7 +3208,7 @@ def _run_gold_case(
                     else:
                         unstable += 1
                     continue
-                if verify_comp_user and rel.endswith("/enc.bin") and _is_elf(gold_bin):
+                if verify_comp_user and (rel == "user://enc.bin" or rel.endswith("/enc.bin")) and _is_elf(gold_bin):
                     enc_pw = str(case.get("encrypted_user_pass", "secret_pass_48"))
                     da = _stock_verify_encrypted_user(gold_bin, pa, enc_pw)
                     db = _stock_verify_encrypted_user(gold_bin, pb, enc_pw)
@@ -2407,11 +3220,11 @@ def _run_gold_case(
                     continue
                 suf = Path(rel.removeprefix("user://")).suffix.lower()
                 if suf in _CROSS_BINARY_EXTS and _is_elf(gold_bin):
-                    comps_a = [p for k, p in ra.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
-                    comps_b = [p for k, p in rb.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
+                    comps_a = [p for k, p in ra.files.items() if not k.startswith(("user://", "deleted://", "import_product://", "pre_import::"))] if suf == ".gltf" else None
+                    comps_b = [p for k, p in rb.files.items() if not k.startswith(("user://", "deleted://", "import_product://", "pre_import::"))] if suf == ".gltf" else None
                     extra_csv = {k: v for k, v in case.get("files", {}).items() if k.lower().endswith(".csv") and isinstance(v, str)} if suf == ".translation" else None
-                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, companions=comps_a, companion_root=gold_a_dir, extra_text_files=extra_csv)
-                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, companions=comps_b, companion_root=gold_b_dir, extra_text_files=extra_csv)
+                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, companions=comps_a, companion_root=gold_a_dir / "proj", extra_text_files=extra_csv)
+                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, companions=comps_b, companion_root=gold_b_dir / "proj", extra_text_files=extra_csv)
                     if da is not None and db is not None and compare_text(da, db, rel_tol=rel_tol, abs_tol=abs_tol):
                         cross_dumps[rel] = (da, db)
                         components.append(("file", (rel, pa, pb)))
@@ -2420,6 +3233,9 @@ def _run_gold_case(
                 elif compare_file(
                     pa, pb, str(gold_work), str(gold_work), rel_tol=rel_tol, abs_tol=abs_tol
                 ):
+                    if verify_exec_mode and _is_user_exec(pa) != _is_user_exec(pb):
+                        unstable += 1
+                        continue
                     if suf == ".pck" and verify_pck_launch and _is_elf(gold_bin):
                         la = _stock_launch_pack(gold_bin, pa)
                         lb = _stock_launch_pack(gold_bin, pb)
@@ -2428,6 +3244,13 @@ def _run_gold_case(
                             continue
                         pck_launch_dumps[rel] = (la, lb)
                     components.append(("file", (rel, pa, pb)))
+                elif (
+                    case.get("expect_rc") == "nonzero"
+                    and suf == ".pck"
+                    and pa.read_bytes() == pb.read_bytes()
+                    and pa.read_bytes().startswith(b"GDPC")
+                ):
+                    components.append(("partial_pck_stub", (rel, pa, pb)))
                 else:
                     unstable += 1
 
@@ -2452,11 +3275,16 @@ def _run_gold_case(
                     seed_files=seed_files,
                     x11_token=x11_token,
                     gdsuite_sentinel=gdsuite_sentinel,
+                    empty_visual_terminal_gate=empty_vt_gate,
+                    empty_pre_terminal_gate=empty_pre_gate,
                 )
             last_fail = {
                 "id": cid, "family": fam, "graded": False,
                 "reason": "gold_unstable_components" if components else "no_stable_components",
                 "unstable": max(1, unstable), "gold_comps": max(1, total_gold_comps),
+                "rc_ab": (ra.rc, rb.rc),
+                "stderr_a": ra.stderr[-240:],
+                "stderr_b": rb.stderr[-240:],
             }
 
         shutil.rmtree(gold_a_dir, ignore_errors=True)
@@ -2495,34 +3323,126 @@ def _grade_sub_case(
     sub_home = SUB_HOME_ROOT / f"slot_{slot_idx}"
     sub_dir = run_root / f"c_{spec.idx}_s"
     try:
-        # Give each invocation its full promised per-invocation budget without clamping to the global phase timer.
+        # Enforce t_end on in-flight invocations while never unfairly charging a candidate for a clamped deadline.
         sub_pre_timeout = min(1800.0, max(10.0, 10.0 * spec.pre_elapsed_max)) if case.get("pre_args") else None
         main_ref = spec.main_elapsed_max if spec.main_elapsed_max > 0.0 else spec.elapsed_max
         sub_timeout = min(1800.0, max(10.0, 10.0 * main_ref))
+        rem_start = t_end - time.monotonic()
+        if rem_start <= 0.0:
+            return {
+                "id": cid, "family": fam, "graded": False,
+                "unmeasured": True, "unstable": spec.unstable, "gold_comps": spec.gold_comps, "deadline": True,
+            }
         rs = _run_one(
             sub_bin, case, data, sub_work, sub_home, sub_dir,
             uid=slot_uid, use_netns=use_netns, wrap_setarch=wrap_setarch, display=disp,
-            timeout=sub_timeout, pre_timeout=sub_pre_timeout,
+            timeout=sub_timeout, pre_timeout=sub_pre_timeout, hard_deadline=t_end,
             seed_files=spec.seed_files or None,
             x11_token=spec.x11_token,
             gdsuite_sentinel=spec.gdsuite_sentinel,
+            allow_exec_fail=True,
         )
+        if rs.deadline_clamped:
+            return {
+                "id": cid, "family": fam, "graded": False,
+                "unmeasured": True, "unstable": spec.unstable, "gold_comps": spec.gold_comps, "deadline": True,
+            }
 
-        expected_files = {ref[0] for kind, ref in spec.components if kind == "file"}
+        xml_tree_prefix = str(case.get("collect_xml_tree", "")).strip("/")
+        xp = (xml_tree_prefix + "/") if xml_tree_prefix else ""
+        expected_files = {ref[0] for kind, ref in spec.components if kind in ("file", "partial_pck_stub")}
+        for kind, ref in spec.components:
+            if kind == "secondary_stream":
+                _, sec_items = ref
+                expected_files |= {xrel for xrel, _, _ in sec_items}
         verify_comp_user = bool(case.get("verify_compressed_user", False))
-        gltf_companions_sub = _all_gltf_companions(rs.files)
-        sub_file_keys = {k for k in rs.files if k not in gltf_companions_sub}
-        extra_files = sorted(sub_file_keys - expected_files)
-        total_comps = len(spec.components) + len(extra_files)
-        has_terminal_comp = any(kind == "terminal" for kind, _ in spec.components)
+        verify_exec_mode = bool(case.get("verify_exec_mode", False))
+        has_terminal_comp = any(kind in ("terminal", "visual_terminal") for kind, _ in spec.components)
         req_stdout_ok = has_terminal_comp or all(tok in rs.stdout for tok in case.get("require_stdout", []))
-        if rs.timed_out or rs.rc != spec.rc or not rs.x11_delivered or not req_stdout_ok:
+        vt_gate_ok = True
+        if spec.empty_visual_terminal_gate:
+            vout_g, verr_g = mask_visual_terminal(rs.stdout, rs.stderr, str(sub_work), str(sub_bin), str(sub_home))
+            vt_gate_ok = (vout_g == "" and verr_g == "")
+        pre_gate_ok = True
+        if spec.empty_pre_terminal_gate:
+            pout_g, perr_g = mask_import_terminal(rs.pre_stdout, rs.pre_stderr, str(sub_work), str(sub_bin), str(sub_home))
+            pre_gate_ok = rs.has_pre and (pout_g == "" and perr_g == "")
+        if rs.timed_out or rs.rc != spec.rc or not rs.x11_delivered or not req_stdout_ok or not vt_gate_ok or not pre_gate_ok:
+            extra_files: list[str] = []
+            total_comps = len(spec.components)
             score = 0.0
             passed = 0
         else:
+            gltf_companions_sub = _all_gltf_companions(rs.files)
+            sub_file_keys = {
+                k
+                for k in rs.files
+                if k not in gltf_companions_sub and not (xp and k.startswith(xp) and k.lower().endswith(".xml"))
+            }
+            extra_files = sorted(sub_file_keys - expected_files)
+            total_comps = len(spec.components) + len(extra_files)
             passed = 0
+            primary_media_ext = ".wav" if fam == "audio_dsp" else ".png"
+            primary_file_passed = 0
+            deferred_secondary: list[object] = []
             custom_cross = case.get("cross_verify_script")
             for kind, ref in spec.components:
+                if kind == "xml_manifest":
+                    sub_xmls = sorted(k for k in rs.files if k.startswith(xp) and k.lower().endswith(".xml"))
+                    if sub_xmls == ref:
+                        passed += 1
+                    continue
+                if kind == "xml_bucket":
+                    _, items = ref
+                    if all(
+                        (xrel in rs.files)
+                        and (_xml_fast_equal(pa_x, rs.files[xrel]) or _xml_fast_equal(pb_x, rs.files[xrel]))
+                        for xrel, pa_x, pb_x in items
+                    ):
+                        passed += 1
+                    continue
+                if kind == "secondary_stream":
+                    # Gate secondary-stream credit on matching at least one substantive primary artifact (AUD-01)
+                    deferred_secondary.append(ref)
+                    continue
+                if kind == "pre_terminal":
+                    (pout_a, perr_a), (pout_b, perr_b) = ref
+                    pout_s, perr_s = mask_import_terminal(rs.pre_stdout, rs.pre_stderr, str(sub_work), str(sub_bin), str(sub_home))
+                    pmatch_a = rs.has_pre and compare_text(pout_a, pout_s, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
+                        perr_a, perr_s, rel_tol=rel_tol, abs_tol=abs_tol
+                    )
+                    pmatch_b = rs.has_pre and compare_text(pout_b, pout_s, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
+                        perr_b, perr_s, rel_tol=rel_tol, abs_tol=abs_tol
+                    )
+                    if pmatch_a or pmatch_b:
+                        passed += 1
+                    continue
+                if kind == "visual_terminal":
+                    (vout_a, verr_a), (vout_b, verr_b) = ref
+                    vout_s, verr_s = mask_visual_terminal(rs.stdout, rs.stderr, str(sub_work), str(sub_bin), str(sub_home))
+                    vmatch_a = compare_text(vout_a, vout_s, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
+                        verr_a, verr_s, rel_tol=rel_tol, abs_tol=abs_tol
+                    )
+                    vmatch_b = compare_text(vout_b, vout_s, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
+                        verr_b, verr_s, rel_tol=rel_tol, abs_tol=abs_tol
+                    )
+                    if vmatch_a or vmatch_b:
+                        passed += 1
+                    continue
+                if kind == "partial_pck_stub":
+                    rel, pa, pb = ref
+                    ps = rs.files.get(rel)
+                    if ps is None:
+                        # Clean-room failure cleanly omitted writing a partial output archive
+                        passed += 1
+                    else:
+                        try:
+                            sbytes = ps.read_bytes()
+                            if sbytes == pa.read_bytes() or sbytes == pb.read_bytes():
+                                passed += 1
+                        except OSError:
+                            pass
+                    continue
                 if kind == "terminal":
                     (out_a, err_a), (out_b, err_b) = ref
                     out_s = mask_terminal(rs.stdout, str(sub_work), str(sub_bin), str(sub_home))
@@ -2544,20 +3464,29 @@ def _grade_sub_case(
                         passed += 1
                         continue
                     if rel in spec.cross_dumps and spec.gold_bin is not None:
+                        if time.monotonic() >= t_end:
+                            return {
+                                "id": cid, "family": fam, "graded": False,
+                                "unmeasured": True, "unstable": spec.unstable, "gold_comps": spec.gold_comps, "deadline": True,
+                            }
+                        s_lim_sub = min(45.0, max(1.0, t_end - time.monotonic()))
                         cm = _COMP_BIN_RE.match(rel) if verify_comp_user else None
                         if cm:
-                            ds = _stock_verify_compressed_user(spec.gold_bin, ps, int(cm.group(1)))
-                        elif verify_comp_user and rel.endswith("/enc.bin"):
+                            ds = _stock_verify_compressed_user(spec.gold_bin, ps, int(cm.group(1)), timeout=s_lim_sub)
+                        elif verify_comp_user and (rel == "user://enc.bin" or rel.endswith("/enc.bin")):
                             enc_pw = str(case.get("encrypted_user_pass", "secret_pass_48"))
-                            ds = _stock_verify_encrypted_user(spec.gold_bin, ps, enc_pw)
+                            ds = _stock_verify_encrypted_user(spec.gold_bin, ps, enc_pw, timeout=s_lim_sub)
                         else:
-                            if rel.startswith("import_product://"):
-                                ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, import_root=sub_dir)
+                            if rel.removeprefix("pre_import::").startswith("import_product://"):
+                                imp_root_s = (sub_dir / "_pre_import" / "proj") if rel.startswith("pre_import::") else (sub_dir / "proj")
+                                ds = _stock_semantic_dump(
+                                    spec.gold_bin, ps, custom_script=custom_cross, import_root=imp_root_s, timeout=s_lim_sub
+                                )
                             else:
                                 suf = Path(rel.removeprefix("user://")).suffix.lower()
-                                comps_s = [p for k, p in rs.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
+                                comps_s = [p for k, p in rs.files.items() if not k.startswith(("user://", "deleted://", "import_product://", "pre_import::"))] if suf == ".gltf" else None
                                 extra_csv = {k: v for k, v in case.get("files", {}).items() if k.lower().endswith(".csv") and isinstance(v, str)} if suf == ".translation" else None
-                                ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, companions=comps_s, companion_root=sub_dir, extra_text_files=extra_csv)
+                                ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, companions=comps_s, companion_root=sub_dir / "proj", extra_text_files=extra_csv, timeout=s_lim_sub)
                         da, db = spec.cross_dumps[rel]
                         if ds is not None and (
                             compare_text(da, ds, rel_tol=rel_tol, abs_tol=abs_tol)
@@ -2569,6 +3498,8 @@ def _grade_sub_case(
                         or compare_file(pb, ps, spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
                         or _tres_stock_equivalent(spec.gold_bin, pa, pb, ps, rel_tol=rel_tol, abs_tol=abs_tol)
                     ):
+                        if verify_exec_mode and _is_user_exec(ps) != _is_user_exec(pa):
+                            continue
                         if rel in spec.pck_launch_dumps and spec.gold_bin is not None:
                             ls = _stock_launch_pack(spec.gold_bin, ps)
                             la, lb = spec.pck_launch_dumps[rel]
@@ -2580,10 +3511,37 @@ def _grade_sub_case(
                         elif rel.lower().endswith(".zip") and spec.gold_bin is not None and _is_elf(spec.gold_bin):
                             za = _stock_verify_zip(spec.gold_bin, pa)
                             zs = _stock_verify_zip(spec.gold_bin, ps)
-                            if za is not None and zs is not None and compare_text(za, zs, exact=True):
-                                passed += 1
+                            if za is not None and zs is not None:
+                                # project.binary ECFG canonical equivalence was already verified by compare_zip;
+                                # mask only its raw entry digest when comparing stock ZIPReader manifests.
+                                _pb_re = re.compile(r"^(ZIP_ENTRY:project\.binary:\d+:)[0-9a-f]+$", re.MULTILINE)
+                                za_n = _pb_re.sub(r"\1ECFG_CANON", za)
+                                zs_n = _pb_re.sub(r"\1ECFG_CANON", zs)
+                                if compare_text(za_n, zs_n, exact=True):
+                                    passed += 1
                         else:
                             passed += 1
+                            if (
+                                not rel.startswith(("user://", "deleted://", "import_product://", "dangling_import://", "unreferenced_import://", "pre_import::"))
+                                and rel.lower().endswith(primary_media_ext)
+                            ):
+                                primary_file_passed += 1
+            for sec_ref in deferred_secondary:
+                if primary_file_passed < 1:
+                    continue
+                sec_ext, sec_items = sec_ref
+                sub_sec = sorted(
+                    k for k in rs.files
+                    if not k.startswith(("user://", "deleted://", "import_product://", "dangling_import://", "unreferenced_import://", "pre_import::"))
+                    and k.lower().endswith(sec_ext)
+                )
+                exp_sec = [xrel for xrel, _, _ in sec_items]
+                if sub_sec == exp_sec and all(
+                    compare_file(pa_s, rs.files[xrel], spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
+                    or compare_file(pb_s, rs.files[xrel], spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
+                    for xrel, pa_s, pb_s in sec_items
+                ):
+                    passed += 1
             score = passed / total_comps
 
         return {
@@ -2617,6 +3575,7 @@ def run_all_cases(
     uid: int,
     workers: int,
     deadline_s: float,
+    overall_deadline: float | None = None,
 ) -> dict:
     """Grade every case in data/cases/cases.json with strict two-phase gold/submission isolation."""
     manifest = data / "cases/cases.json"
@@ -2645,30 +3604,55 @@ def run_all_cases(
         gold_slots.put(s)
 
     def _gold_task(idx: int, c: dict) -> GoldSpec | dict:
+        if overall_deadline is not None and time.monotonic() >= overall_deadline:
+            return {"id": c["id"], "family": c["family"], "graded": False, "reason": "overall_deadline_exceeded"}
         s = gold_slots.get()
         try:
-            return _run_gold_case(idx, c, gold_bin, data, run_root, wrap_setarch, s)
+            return _run_gold_case(idx, c, gold_bin, data, run_root, wrap_setarch, s, hard_deadline=overall_deadline)
         finally:
             gold_slots.put(s)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=gold_workers) as pool:
-        futs = []
+    gold_pool = concurrent.futures.ThreadPoolExecutor(max_workers=gold_workers)
+    try:
+        gold_fut_to_case: dict[concurrent.futures.Future, dict] = {}
         for idx, c in enumerate(cases):
             if c["id"] in excluded:
                 results.append({"id": c["id"], "family": c["family"], "graded": False, "reason": "excluded"})
                 continue
-            futs.append(pool.submit(_gold_task, idx, c))
-        for fut in concurrent.futures.as_completed(futs):
-            res = fut.result()
-            if isinstance(res, GoldSpec):
-                specs.append(res)
-            else:
-                results.append(res)
+            gold_fut_to_case[gold_pool.submit(_gold_task, idx, c)] = c
+        pending_g = set(gold_fut_to_case.keys())
+        while pending_g:
+            wait_t = (
+                max(0.05, overall_deadline - time.monotonic())
+                if overall_deadline is not None
+                else None
+            )
+            done_g, pending_g = concurrent.futures.wait(
+                pending_g, timeout=wait_t, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for fut in done_g:
+                res = fut.result()
+                if isinstance(res, GoldSpec):
+                    specs.append(res)
+                else:
+                    results.append(res)
+            if overall_deadline is not None and time.monotonic() >= overall_deadline and pending_g:
+                for pf in pending_g:
+                    pf.cancel()
+                    pc = gold_fut_to_case[pf]
+                    results.append({"id": pc["id"], "family": pc["family"], "graded": False, "reason": "overall_deadline_exceeded"})
+                break
+    finally:
+        gold_pool.shutdown(wait=False, cancel_futures=True)
 
     specs.sort(key=lambda sp: sp.idx)
 
     # Zero silent gold-case dropping: any ungradable/unstable required case invalidates the run.
-    ungradable = [(r["id"], r.get("reason")) for r in results if r.get("reason") not in (None, "excluded")]
+    ungradable = [
+        (r["id"], r.get("reason"), r.get("rc_ab"), r.get("stderr_a", ""), r.get("stderr_b", ""))
+        for r in results
+        if r.get("reason") not in (None, "excluded")
+    ]
     if ungradable:
         for sp in specs:
             shutil.rmtree(sp.a_dir, ignore_errors=True)
@@ -2677,8 +3661,10 @@ def run_all_cases(
             f"gold reference ungradable/unstable on {len(ungradable)} case(s): {ungradable[:5]}"
         )
 
-    # Phase 2: Start submission budget AFTER Phase 1 so gold setup never eats submission time.
+    # Phase 2: Start submission budget AFTER Phase 1, bounded by overall verifier deadline reserve.
     t_end = time.monotonic() + deadline_s
+    if overall_deadline is not None:
+        t_end = min(t_end, overall_deadline)
     sub_workers = max(1, min(workers, len(sub_uids)))
     sub_slots: queue.Queue[tuple[int, int]] = queue.Queue()
     for s in range(sub_workers):
@@ -2698,10 +3684,47 @@ def run_all_cases(
         finally:
             sub_slots.put((slot_idx, slot_uid))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=sub_workers) as pool:
-        futs = [pool.submit(_sub_task, sp) for sp in specs]
-        for fut in concurrent.futures.as_completed(futs):
-            results.append(fut.result())
+    sub_pool = concurrent.futures.ThreadPoolExecutor(max_workers=sub_workers)
+    try:
+        fut_to_spec = {sub_pool.submit(_sub_task, sp): sp for sp in specs}
+        pending_s = set(fut_to_spec.keys())
+        while pending_s:
+            rem_s = t_end - time.monotonic()
+            if rem_s <= 0.0:
+                for u in sub_uids:
+                    kill_user(u)
+                for pf in pending_s:
+                    pf.cancel()
+                    sp = fut_to_spec[pf]
+                    for d in (sp.a_dir, sp.b_dir):
+                        shutil.rmtree(d, ignore_errors=True)
+                    results.append(
+                        {
+                            "id": sp.case["id"], "family": sp.case["family"], "graded": False,
+                            "unmeasured": True, "unstable": sp.unstable, "gold_comps": sp.gold_comps, "deadline": True,
+                        }
+                    )
+                break
+            done_s, pending_s = concurrent.futures.wait(
+                pending_s, timeout=max(0.05, rem_s), return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for fut in done_s:
+                sp = fut_to_spec[fut]
+                if fut.cancelled():
+                    for d in (sp.a_dir, sp.b_dir):
+                        shutil.rmtree(d, ignore_errors=True)
+                    results.append(
+                        {
+                            "id": sp.case["id"], "family": sp.case["family"], "graded": False,
+                            "unmeasured": True, "unstable": sp.unstable, "gold_comps": sp.gold_comps, "deadline": True,
+                        }
+                    )
+                else:
+                    results.append(fut.result())
+    finally:
+        for u in sub_uids:
+            kill_user(u)
+        sub_pool.shutdown(wait=False, cancel_futures=True)
 
     for u in sub_uids:
         kill_user(u)

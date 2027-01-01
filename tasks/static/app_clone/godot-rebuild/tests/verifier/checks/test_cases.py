@@ -14,6 +14,7 @@ def test_cases(context: VerificationContext) -> CheckResult:
         uid=context.uid,
         workers=context.workers,
         deadline_s=context.grade_timeout,
+        overall_deadline=context.overall_deadline,
     )
     context.report["cases"] = {k: v for k, v in summary.items() if k != "cases"}
     context.report["case_details"] = summary["cases"]

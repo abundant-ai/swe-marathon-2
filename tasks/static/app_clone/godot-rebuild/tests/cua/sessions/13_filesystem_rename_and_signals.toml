@@ -15,39 +15,58 @@ This criterion evaluates two complete, independent halves:
   `/cua/bin/inspect demo_2d/main.gd` before renaming; then in the FileSystem dock, right-clicking
   `main.gd` -> `Rename...` and renaming it to `{P:renamed_script}.gd` (committing with Enter, saving
   `main.tscn` if dirty) moves the file so `/cua/bin/inspect demo_2d/main.gd` explicitly reports
-  `FILE_EXISTS_SUB: False` (old path gone — do NOT accept generic `SUB_ERROR` if `FILE_EXISTS_SUB: True`),
+  `FILE_EXISTS_SUB: False` (old path gone — do NOT accept `FILE_EXISTS_SUB: True` or `UNKNOWN`),
   creates valid `demo_2d/{P:renamed_script}.gd` preserving the original script content
   (`FILE_EXISTS_SUB: True`, `RAW_SHA256_SUB == orig_script_sha`, `SCRIPT_SYNTAX_OK_SUB: True`, and
-  `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']`), AND immediately updates `Main`'s script reference
-  in `demo_2d/main.tscn` BEFORE any signal connect (verified via post-rename
-  `/cua/bin/inspect demo_2d/main.tscn` reporting `SCENE_LOADABLE_SUB: True`, exact-path `Main` in
-  `TARGET_NODES_SUB` showing `script=res://{P:renamed_script}.gd`, and `SIGNAL_CONN_OK_SUB: False`),
+  `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']`), AND immediately updates BOTH the live resolved
+  and serialized `Main` script reference in `demo_2d/main.tscn` BEFORE any signal connect (verified
+  via post-rename `/cua/bin/inspect demo_2d/main.tscn` reporting `SCENE_LOADABLE_SUB: True`, compact
+  `MAIN_TARGET_SUB` showing `script=res://{P:renamed_script}.gd`,
+  `MAIN_SCRIPT_SERIALIZED_PATH_SUB: res://{P:renamed_script}.gd` — rejecting stale `res://main.gd`
+  masked by UID cache — `BOX_MOUSE_ENTERED_CONN_COUNT_SUB: 0` (explicitly `0`, never `PROBE_ERROR`),
+  and `SIGNAL_CONN_OK_SUB: False`),
   AND after an isolated rename-only `/cua/bin/stop-all` and relaunch of `demo_2d` (BEFORE any signal
   connect), `main.tscn` reopens cleanly with `{P:renamed_script}.gd` in FileSystem and the script icon
   preserved on `Main`.
-- **Signal Authoring half:** evaluated independently by ALWAYS inspecting whichever usable script is
-  currently attached to `Main` in `demo_2d/main.tscn` (`TARGET_NODES_SUB`), regardless of whether the
+- **Signal Authoring half:** evaluated independently by inspecting whichever usable script is
+  currently attached to `Main` in `demo_2d/main.tscn` (`MAIN_TARGET_SUB`), regardless of whether the
   FileSystem Rename half passed or failed (note: `/cua/bin/inspect demo_2d/main.tscn` directly reports
-  `MAIN_SCRIPT_SYNTAX_OK_SUB` and `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB` for `Main`'s actual attached script
-  even if its filename contains spaces; record `pre_connect_sha = RAW_SHA256_SUB` from
-  `/cua/bin/inspect demo_2d/main.tscn` right before connecting; reset with `/cua/bin/reset` for a fresh
-  signal-only replay ONLY if `Main` no longer has an inspectable usable attached script, without
-  changing the FileSystem Rename grade). Selecting `Box` in the Scene Tree, opening the `Node` /
+  `MAIN_SCRIPT_SYNTAX_OK_SUB`, `MAIN_SCRIPT_SEED_PRESERVED_SUB`, `MAIN_SCRIPT_SHA256_SUB`, and
+  `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB` for `Main`'s actual attached script
+  even if its filename contains spaces). Before connecting, run baseline `/cua/bin/inspect demo_2d/main.tscn`
+  and record `pre_connect_sha = RAW_SHA256_SUB` and `pre_connect_script_sha = MAIN_SCRIPT_SHA256_SUB`:
+  if `SCENE_LOADABLE_SUB` is not `True`, OR `BOX_TARGET_SUB` does not start with `Box:ColorRect(parent=.,`,
+  OR `Main` lacks an inspectable usable attached script,
+  OR `MAIN_SCRIPT_SHA256_SUB != orig_script_sha` (any rename-stage script mutation, including an
+  existing or incompatible `_on_box_mouse_entered` signature),
+  OR `MAIN_SCRIPT_SEED_PRESERVED_SUB` is not `True`,
+  OR `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB` is not `False`,
+  OR `BOX_MOUSE_ENTERED_CONN_COUNT_SUB` is not `0` (distinguishing `0` from nonzero or `PROBE_ERROR`),
+  OR `SIGNAL_CONN_OK_SUB` is not `False`,
+  run `/cua/bin/reset` and relaunch for a clean signal-only replay (retaining the original FileSystem
+  Rename grade!) and record `pre_connect_sha` / `pre_connect_script_sha` from the clean baseline
+  (`SCENE_LOADABLE_SUB: True`, `BOX_TARGET_SUB` starting with `Box:ColorRect(parent=.,`,
+  `MAIN_SCRIPT_SHA256_SUB == orig_script_sha`, `MAIN_SCRIPT_SEED_PRESERVED_SUB: True`,
+  `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: False`, `BOX_MOUSE_ENTERED_CONN_COUNT_SUB: 0`,
+  `SIGNAL_CONN_OK_SUB: False`). Selecting `Box` in the Scene Tree, opening the `Node` /
   `Signals` dock next to the Inspector, selecting `mouse_entered` -> `Connect...` -> picking `Main`
   (keeping default receiver method `_on_box_mouse_entered` and exact default stock flags) -> clicking
   `Connect` generates `func _on_box_mouse_entered` in `Main`'s attached script and adds a signal
   connection icon on `Box`; IMMEDIATELY after `Connect` and BEFORE pressing `Ctrl+S`,
   `/cua/bin/inspect demo_2d/main.tscn` confirms `RAW_SHA256_SUB == pre_connect_sha`,
-  `SIGNAL_CONN_OK_SUB: False` (confirming on-disk `main.tscn` bytes remain unchanged with no committed
-  connection at the pre-save checkpoint),
-  and `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True` (direct `/cua/bin/inspect` on `Main`'s script is optional
-  corroboration when the path is accepted by the broker); then pressing `Ctrl+S` persists a loadable
-  scene with fixed-size `SIGNAL_CONN_OK_SUB: True` AND `MAIN_SCRIPT_SYNTAX_OK_SUB: True` in post-save
+  `BOX_MOUSE_ENTERED_CONN_COUNT_SUB: 0`, `SIGNAL_CONN_OK_SUB: False` (confirming on-disk `main.tscn`
+  bytes remain unchanged with zero serialized `Box.mouse_entered` connections at the pre-save checkpoint), `MAIN_SCRIPT_SHA256_SUB != pre_connect_script_sha` (proving
+  the callback was freshly written),
+  `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True`, and `MAIN_SCRIPT_SEED_PRESERVED_SUB: True` (direct
+  `/cua/bin/inspect` on `Main`'s script is optional corroboration when the path is accepted by the
+  broker); then pressing `Ctrl+S` persists a loadable scene with fixed-size `SIGNAL_CONN_OK_SUB: True`,
+  `MAIN_SCRIPT_SYNTAX_OK_SUB: True`, AND `MAIN_SCRIPT_SEED_PRESERVED_SUB: True` in post-save
   `/cua/bin/inspect demo_2d/main.tscn` (proving the SceneState inheritance chain has EXACTLY ONE
   `Box.mouse_entered` connection targeting `Main:_on_box_mouse_entered` with 0 binds, 0 unbinds, exact
   default stock SceneState `flags=2`, a real 0-arg callable `_on_box_mouse_entered` on `Main`'s script,
-  AND the binding persists after scene `_ready()` initialization), and after `/cua/bin/stop-all` and
-  relaunching `demo_2d`, the signal connection icon persists on `Box`.
+  the original `SCORE_VALUE={P:init_score}` and `_ready()` script code preserved intact apart from
+  adding the callback, AND the binding persists after scene `_ready()` initialization), and after
+  `/cua/bin/stop-all` and relaunching `demo_2d`, the signal connection icon persists on `Box`.
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d` and wait for `main.tscn` to settle; run initial `/cua/bin/inspect demo_2d/main.gd`
@@ -57,20 +76,28 @@ post-rename `/cua/bin/inspect demo_2d/main.gd` (confirming `FILE_EXISTS_SUB: Fal
 `/cua/bin/inspect demo_2d/{P:renamed_script}.gd` (confirming `RAW_SHA256_SUB == orig_script_sha`), and
 `/cua/bin/inspect demo_2d/main.tscn`; run rename-only `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for `main.tscn` to restore, and
 capture named screenshot `cua13_rename_reopened` confirming `{P:renamed_script}.gd` in FileSystem and
-`Main`'s script badge BEFORE any signal connect (recording `pre_connect_sha` from `main.tscn`); NEXT
+`Main`'s script badge BEFORE any signal connect (recording `pre_connect_sha` and `pre_connect_script_sha`
+from `main.tscn`, confirming `BOX_TARGET_SUB` starts with `Box:ColorRect(parent=.,`,
+`MAIN_SCRIPT_SHA256_SUB == orig_script_sha`, `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: False`,
+`BOX_MOUSE_ENTERED_CONN_COUNT_SUB: 0`, and `SIGNAL_CONN_OK_SUB: False`,
+or performing a `/cua/bin/reset` signal-only replay if `Box` is missing/retyped, the baseline script
+differs from `orig_script_sha` or is not seed-preserved, or any handler or `Box.mouse_entered`
+connection is already present); NEXT
 select `Box`, open `Node` / `Signals`, connect `mouse_entered` to `Main` (`_on_box_mouse_entered`;
 named screenshots `cua13_connect_dialog` and `cua13_handler_presave`) WITHOUT saving `main.tscn` yet,
 and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `RAW_SHA256_SUB == pre_connect_sha`,
-`SIGNAL_CONN_OK_SUB: False`, and `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True`; direct `/cua/bin/inspect` on
+`MAIN_SCRIPT_SHA256_SUB != pre_connect_script_sha`,
+`BOX_MOUSE_ENTERED_CONN_COUNT_SUB: 0`, `SIGNAL_CONN_OK_SUB: False`, `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True`, and
+`MAIN_SCRIPT_SEED_PRESERVED_SUB: True`; direct `/cua/bin/inspect` on
 `Main`'s script is optional corroboration if its filename is broker-valid); press `Ctrl+S` on scene and
-script; run post-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `SIGNAL_CONN_OK_SUB: True` and
-`MAIN_SCRIPT_SYNTAX_OK_SUB: True`); run `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for
+script; run post-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `SIGNAL_CONN_OK_SUB: True`,
+`MAIN_SCRIPT_SYNTAX_OK_SUB: True`, and `MAIN_SCRIPT_SEED_PRESERVED_SUB: True`); run `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for
 `main.tscn` to restore, and capture named screenshot `cua13_signal_reopened` showing `Box`'s persisted
 signal badge. Treat any missing named checkpoint in the judge payload as incomplete evidence, not an
 app failure.
 '''
 levels = [
   "Neither complete half succeeds (both the FileSystem Rename half and the Signal Authoring half fail one or more of their required checks).",
-  "Exactly one complete half succeeds (either the complete FileSystem Rename half with `FILE_EXISTS_SUB: False` on `main.gd`, `Main` linked to `script=res://{P:renamed_script}.gd` prior to signal connect, valid script, and isolated rename-only reopen persistence, OR the complete Signal Authoring half keeping `main.tscn` unchanged before `Ctrl+S` with `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True`, persisting default-flag post-`_ready` `SIGNAL_CONN_OK_SUB: True` and `MAIN_SCRIPT_SYNTAX_OK_SUB: True` after `Ctrl+S`, and reopened signal badge), while the other half fails.",
-  "Both the complete FileSystem Rename half (`main.gd` removed, `Main` linked to `{P:renamed_script}.gd`, and rename-only reopen verified) and the complete Signal Authoring half (unchanged `main.tscn` + `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB: True` before `Ctrl+S`, default-flag post-`_ready` `SIGNAL_CONN_OK_SUB: True` + `MAIN_SCRIPT_SYNTAX_OK_SUB: True` after `Ctrl+S` + reopened badge) match the reference.",
+  "Exactly one complete half succeeds (either the complete FileSystem Rename half with `FILE_EXISTS_SUB: False` on `main.gd`, `Main` linked to `script=res://{P:renamed_script}.gd` in `MAIN_TARGET_SUB` and `MAIN_SCRIPT_SERIALIZED_PATH_SUB: res://{P:renamed_script}.gd` prior to signal connect, valid script, and isolated rename-only reopen persistence, OR the complete Signal Authoring half starting from a clean handler-free baseline — via `/cua/bin/reset` signal-only replay if needed — transitioning `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB` from `False` to `True` with a changed `MAIN_SCRIPT_SHA256_SUB` while keeping `main.tscn` unchanged before `Ctrl+S` and `MAIN_SCRIPT_SEED_PRESERVED_SUB: True`, persisting default-flag post-`_ready` `SIGNAL_CONN_OK_SUB: True`, `MAIN_SCRIPT_SYNTAX_OK_SUB: True`, and `MAIN_SCRIPT_SEED_PRESERVED_SUB: True` after `Ctrl+S`, and reopened signal badge), while the other half fails.",
+  "Both the complete FileSystem Rename half (`main.gd` removed, `Main` linked to `{P:renamed_script}.gd` in both `MAIN_TARGET_SUB` and `MAIN_SCRIPT_SERIALIZED_PATH_SUB`, and rename-only reopen verified) and the complete Signal Authoring half (clean handler-free baseline transitioning `MAIN_SCRIPT_HAS_BOX_HANDLER_SUB` `False`->`True` with changed `MAIN_SCRIPT_SHA256_SUB` + unchanged `main.tscn` + `MAIN_SCRIPT_SEED_PRESERVED_SUB: True` before `Ctrl+S`, default-flag post-`_ready` `SIGNAL_CONN_OK_SUB: True` + `MAIN_SCRIPT_SYNTAX_OK_SUB: True` + `MAIN_SCRIPT_SEED_PRESERVED_SUB: True` after `Ctrl+S` + reopened badge) match the reference.",
 ]

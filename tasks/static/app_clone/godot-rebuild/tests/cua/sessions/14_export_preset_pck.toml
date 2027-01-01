@@ -22,9 +22,12 @@ Godot launches cleanly without errors over a bounded 30-frame (0.5s at 60 FPS) s
 EXACTLY ONE `SCORE=` candidate line matching `SCORE={P:init_score}` verbatim on its `\n`-delimited
 stdout record (`PCK_SCORE_CANDIDATE_COUNT_SUB: 1`; any leading/trailing whitespace including `\v`,
 extra duplicate `SCORE=` line, or delayed duplicate disqualifies the score), and boots its configured
-startup scene with fully opaque (`alpha >= 0.99`), unclipped (no `clip_children` on `Box`, `Title`, or
-their ancestors, and no `clip_text` text clipping on `Title`), fully enclosed in the effective
-(stretch-aware) startup viewport `Box` and `Title` (`{P:title_text}`), verified via
+startup scene over completed startup draws 1–30 inclusive with visibly opaque `Box` and `Title`
+(`{P:title_text}`) nodes (node alpha `>= 0.99`; measured HDR float16 contrasting-background
+transmission `<= 0.0105` per channel and `<= 0.01026` mean RGB on every fully covered `Box` pixel,
+and within the rendered `0.99` HDR glyph control for `Title`), unclipped (no `clip_children` on
+`Box`, `Title`, or their ancestors; `clip_text` is permitted only when no glyphs are truncated), and
+fully enclosed in the effective (stretch-aware) startup viewport, verified via
 `/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting ALL FOUR of `PCK_VALID_SUB: True`
 (single-archive header/bounds/MD5 validation), `PCK_LAUNCH_OK_SUB: True` (exit 0 and no
 `ERROR:`/`SCRIPT ERROR:` across the 30-frame window), `PCK_SCORE_EXACT_SUB: True`

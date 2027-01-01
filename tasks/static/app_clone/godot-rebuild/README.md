@@ -447,3 +447,46 @@ Highest unresolved severity: 🟡 YELLOW / MEDIUM (rewritten source copies from 
     errors, **16/16** CUA rubric lint (`cua/tools/lint_tasks.py`), and **52/52** live Modal stock
     Godot `4.8-stable` probe assertions across all Round-27 fixes (Round-27 `task-verify check` was
     blocked on `openai-codex:gpt-6.3-astra` weekly quota, so continuing validation via Oddish).
+
+### 2027-01-01
+
+- **`task-verify check --review-only` full unscoped `REVIEW PASS` on Modal (`amd64`, `openai-codex:gpt-6.3-astra`, `feat/task-verify-iterate` `1c7ddad22`):**
+  - Expanded the deterministic suite from 582 to **603 cases** across 17 families: added GDExtension
+    interface/API dump & validation (`--dump-gdextension-interface`, `--dump-gdextension-interface-json`,
+    `--dump-extension-api`, `--dump-extension-api-with-docs`, `--validate-extension-api`), delta
+    patch export (`--export-patch` with and without changes), Linux release/debug/missing-template
+    export (`--export-release`, `--export-debug` with staged minimal x86_64 ELF custom template and
+    executable-bit parity `verify_exec_mode`), ZIP pack export (`--export-pack` `.zip`), custom
+    `--main-loop` lifecycle, `Camera2D` pan/zoom HUD, async coroutine resumption, and
+    `AnimationPlayer` playback. Upgraded `core_io/image_codecs_compress_ops` with independent
+    stock-encoded decompression seeds and stock-decoded lossy pixel verification across S3TC/ETC2/
+    BPTC/ASTC plus crop/resize/normal-map/conversion pixel checks, and upgraded
+    `audio_dsp/headless_audio_mix` with per-channel DC-offset and phase-independent 440 Hz / 880 Hz
+    spectral dominance checks.
+  - Hardened deterministic grading (`tests/verifier/compare.py`, `tests/verifier/grade.py`,
+    `tests/verifier/source.py`, `tests/verifier/checks/test_gui_rubric.py`, `tests/verify.py`):
+    dedicated `$TMPDIR` outside `$HOME` with `$HOME` user-data fallback restricted to `user://`
+    cases; atomic timer disarm on process exit with `read1` incremental pipe draining and process-group
+    cleanup; `WAVE_FORMAT_EXTENSIBLE` integer PCM parity; movie secondary-stream gating on matching
+    primary media; native C/C++ `.h` `at:` frame classification before project-path rewriting;
+    unified `.import` destination normalization across `.godot/` subdirs, leading `./`, spaces, and
+    remapped cache dirs plus `pre_import::` retention for non-cache `.translation` targets; sibling
+    `proj/` artifact staging to prevent filename collisions with verifier marker dirs; strict
+    `Decimal` JSON integer equality + duplicate-key rejection; duplicate PCK member rejection; ZIP
+    `project.binary` `ECFG` canonicalization; direct-launch `OSError` scoring; streaming `source.py`
+    archive screening without an arbitrary member-count cap; and CUA stage process-group reaping
+    plus unconditional UID cleanup in `verify.py`.
+  - Hardened interactive CUA inspection and rubrics (`tests/cua/cua_stage.sh`, `tests/cua/inspect.py`,
+    and sessions `02`, `03`, `07`, `09`–`16`): `_NET_CLIENT_LIST` window matching excluding the X
+    root window; `--judge-bash-output-chars 12000` with `TARGET_NODES_SUB` prioritized above verbose
+    inventories; `ConfigFile`-based unsupported `config_version` Play-copy normalization; frame-paired
+    `RenderingServer` `.pck` draw-30 snapshot cloning without pausing or disconnecting internal
+    `Viewport` signals; original `Title` persistence and rendered transform checks in session 10; and
+    unmodified-`main.tscn` placeholder `.tscn`/`.scn` recovery in session 12 so missing direct child
+    PackedScene links keep Instance strict while scoring Attach independently.
+  - Final unscoped QA verdict on Modal (`im-3eke2fqHY84QjgbfQROkva`): **`REVIEW PASS (0 must_fix)`**
+    — `Preflight PASS` (`64` verifier unit tests, `16/16` CUA lint), `Audit PASS` (`0 must_fix`),
+    `Review PASS (desktop)` (`16/16` sessions exercised, `34/34` Core workflows `100.0%`, `34/34`
+    fairness `100.0%`). Local validation: `64` verifier pytest tests, `99` CUA pytest tests, `0` Ruff
+    lint/format errors, `16/16` CUA rubric lint.
+

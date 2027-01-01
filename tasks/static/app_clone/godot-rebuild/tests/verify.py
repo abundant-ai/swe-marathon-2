@@ -26,6 +26,8 @@ SUB_WORKER_UIDS = (10001, 10003, 10004, 10005)
 BUILD_TIMEOUT = 2 * 3600
 GRADE_TIMEOUT = 3 * 3600
 CUA_TIMEOUT = 3 * 3600
+TOTAL_TIMEOUT = float(os.environ.get("GODOT_VERIFY_TOTAL_TIMEOUT_S", str(9 * 3600)))
+REPORT_RESERVE = 300.0
 RESERVE = OUTPUT / ".reward.reserve"
 
 
@@ -68,6 +70,7 @@ def main() -> int:
         if not APP.is_dir():
             raise EvaluationError(f"{APP} was not delivered")
 
+        overall_deadline = time.monotonic() + max(1.0, TOTAL_TIMEOUT - REPORT_RESERVE)
         context = VerificationContext(
             app=APP,
             data=DATA,
@@ -80,6 +83,7 @@ def main() -> int:
             build_timeout=BUILD_TIMEOUT,
             grade_timeout=GRADE_TIMEOUT,
             cua_timeout=CUA_TIMEOUT,
+            overall_deadline=overall_deadline,
         )
         nb = block_network(UID)
         for wuid in (*SUB_WORKER_UIDS[1:], COMPARE_UID, STOCK_PROBE_UID):
@@ -92,8 +96,6 @@ def main() -> int:
             raise EvaluationError("cannot block submission network: neither netns nor iptables available")
 
         result = verify(context)
-        for wuid in (*SUB_WORKER_UIDS, COMPARE_UID, STOCK_PROBE_UID):
-            kill_user(wuid)
         for c in result.checks:
             print(_safe_str(f"{c.requirement}: {c.status} - {c.explanation}"), flush=True)
 
@@ -125,6 +127,12 @@ def main() -> int:
             pass
         print(_safe_str(f"evaluation error: {type(e).__name__}: {e}"), file=sys.stderr)
         return 1
+    finally:
+        for wuid in (*SUB_WORKER_UIDS, COMPARE_UID, STOCK_PROBE_UID):
+            try:
+                kill_user(wuid)
+            except OSError as cleanup_err:
+                print(f"warning: failed to reap uid {wuid}: {cleanup_err}", file=sys.stderr)
 
 
 if __name__ == "__main__":
