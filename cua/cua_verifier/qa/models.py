@@ -131,11 +131,15 @@ def _parse_lcov_report(
             raise ValueError(f"Incomplete LCOV BRF/BRH pair for {cur_path}")
         da_total = len(da_map)
         da_hits = sum(1 for h in da_map.values() if h > 0)
-        if da_map and lf is not None and lh is not None:
-            if lf != da_total or lh != da_hits:
-                raise ValueError(
-                    f"Inconsistent LCOV DA vs LF/LH for {cur_path}: DA={da_hits}/{da_total}, LF/LH={lh}/{lf}"
-                )
+        if (
+            da_map
+            and lf is not None
+            and lh is not None
+            and (lf != da_total or lh != da_hits)
+        ):
+            raise ValueError(
+                f"Inconsistent LCOV DA vs LF/LH for {cur_path}: DA={da_hits}/{da_total}, LF/LH={lh}/{lf}"
+            )
         rec_lf = da_total if lf is None else lf
         rec_lh = da_hits if lh is None else lh
         for label, hits, total in (
@@ -276,7 +280,9 @@ def parse_coverage_report(
                 raise ValueError("Invalid 'files' field in gcovr summary")
             for entry in files:
                 if not isinstance(entry, dict):
-                    raise ValueError("Invalid file coverage entry in gcovr summary")
+                    raise ValueError(  # noqa: TRY004
+                        "Invalid file coverage entry in gcovr summary"
+                    )
                 fname = entry.get("filename")
                 if "line_total" not in entry or "line_covered" not in entry:
                     raise ValueError(

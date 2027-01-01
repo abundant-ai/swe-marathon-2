@@ -230,7 +230,7 @@ def _create_sandbox(
 def _terminate_sandbox(sb: Any) -> None:
     try:
         sb.terminate()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"Warning: failed to terminate Modal sandbox: {exc}", file=sys.stderr)
 
 
@@ -379,7 +379,7 @@ def _task_tree_fingerprint(sb: Any) -> str:
         out = _read_bounded(proc.stdout, 128).decode(errors="replace").strip()
         rc = proc.wait()
         return out if rc == 0 else ""
-    except Exception:
+    except Exception:  # noqa: BLE001
         return ""
 
 
@@ -393,7 +393,7 @@ def _try_bind_ro(sb: Any, path: str) -> bool:
             text=False,
         )
         return proc.wait() == 0
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -570,6 +570,7 @@ async def modal_python_sandbox(task: Path, image: str) -> AsyncIterator[PythonEx
 def _tar_pytest_site_bytes() -> bytes:
     """Pack pure-Python pytest packages from the host venv into a tar buffer."""
     import importlib.metadata as importlib_metadata
+
     from cua_verifier.qa.desktop import _PYTEST_PACKAGES
 
     buf = io.BytesIO()

@@ -3223,9 +3223,8 @@ def test_retry_budget_and_headless_container_coverage(
     """QA agents retry transient 429s generously and CLI containers skip Xvfb."""
     from contextlib import asynccontextmanager
 
-    from pydantic_ai.capabilities import RetryOnModelErrors
-
     from cua_verifier.qa import agents as ag_mod
+    from pydantic_ai.capabilities import RetryOnModelErrors
 
     # 1. String-model QA agents get >= 7 retry attempts and >= 90s max_delay.
     agent = ag_mod._build_agent(
@@ -3560,8 +3559,8 @@ def test_exercise_deduplicates_shared_session_variants(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Multiple criteria sharing the same (session, variant) run Explorer+Judge only once."""
-    from contextlib import asynccontextmanager
     import time
+    from contextlib import asynccontextmanager
 
     from cua_verifier.qa import challenge as ch_mod
     from cua_verifier.qa.models import Challenges, Variant
@@ -3742,8 +3741,8 @@ def test_parse_coverage_report_gcovr_and_lcov_and_leads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """parse_coverage_report handles gcovr JSON & LCOV, ranks top-10 zero-hit files, and integrates with run_qa."""
-    from cua_verifier.qa.models import parse_coverage_report
     import cua_verifier.qa.review as rev_mod
+    from cua_verifier.qa.models import parse_coverage_report
 
     # 1. gcovr --json-summary with 12 zero-hit files + 1 covered file -> capped to top 10 by lines_total
     gcovr_payload = {
@@ -3782,26 +3781,7 @@ def test_parse_coverage_report_gcovr_and_lcov_and_leads(
     assert parsed_gcovr.zero_hit_files[-1].path == "mod/zero_02.cc"
 
     # 2. LCOV .info with both explicit LF/LH and DA-only fallback + control-char sanitization
-    lcov_text = "\n".join(
-        [
-            "TN:",
-            "SF:/app/packages/server/routes.ts",
-            "FNF:4",
-            "FNH:2",
-            "LF:40",
-            "LH:30",
-            "end_of_record",
-            "SF:/work/packages/server/unused_export.ts\x07",
-            "DA:1,0",
-            "DA:2,0",
-            "DA:3,0",
-            "end_of_record",
-            "SF:/work/packages/server/bigger_unused.ts",
-            "LF:80",
-            "LH:0",
-            "end_of_record",
-        ]
-    )
+    lcov_text = "TN:\nSF:/app/packages/server/routes.ts\nFNF:4\nFNH:2\nLF:40\nLH:30\nend_of_record\nSF:/work/packages/server/unused_export.ts\x07\nDA:1,0\nDA:2,0\nDA:3,0\nend_of_record\nSF:/work/packages/server/bigger_unused.ts\nLF:80\nLH:0\nend_of_record"
     parsed_lcov = parse_coverage_report(lcov_text.encode(), source="imported:cov.info")
     assert parsed_lcov.fmt == "lcov"
     assert parsed_lcov.total_files == 3
@@ -3983,9 +3963,9 @@ def test_audit_assessor_downgrades_overfit_and_keeps_real_blockers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Audit assessor downgrades clean-room-hostile findings to warning, keeps real bugs, and blocks stale cache on error."""
+    import cua_verifier.qa.review as rev_mod
     from cua_verifier.qa.agents import apply_audit_assessment
     from cua_verifier.qa.models import AuditAssessment, AuditAssessmentItem
-    import cua_verifier.qa.review as rev_mod
 
     raw_out = AuditOutput(
         findings=[
@@ -5494,7 +5474,7 @@ def test_pr105_premerge_five_fixes(
         async def __aenter__(self) -> Any:
             return lambda _cmd, _lim=1000: asyncio.sleep(0, result=(0, b""))
 
-        async def __aexit__(self, *_a: Any) -> None:
+        async def __aexit__(self, *_a: object) -> None:
             return None
 
     monkeypatch.setattr(chal_mod, "desktop", lambda *_a, **_k: _FakeDesktop())
