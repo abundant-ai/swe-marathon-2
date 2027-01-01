@@ -6,28 +6,38 @@ id = "sculpt_mode_and_mask_operations"
 weight = 1.0
 type = "rubric"
 description = '''
-Entering Sculpt Mode on {hero_name} displays the Sculpt UI and applies Sculpt Mask operations.
+Entering Sculpt Mode on `sculpt.blend`, activating the embedded `SculptDraw` brush asset to deform
+the mesh, and applying Sculpt Mask operations match the reference.
 
-All of these must hold on hero.blend: (1) selecting {hero_name} and switching to the Sculpting
-workspace (or Mode dropdown > Sculpt Mode) activates Sculpt Mode, displaying the Sculpt Mode header
-with Symmetry X/Y/Z toggles, Dyntopo, Remesh, and Options, the Sculpt toolbar, and matcap viewport
-shading on {hero_name} matching the reference; (2) running Mask > Invert Mask (from the Sculpt Mode
-3D Viewport header Mask menu) darkens the entire {hero_name} surface with the Sculpt mask overlay in
-both programs matching the reference; (3) running Mask > Clear Mask removes the mask overlay and
-restores the unmasked shaded {hero_name} mesh matching the reference.
+All of these must hold on `sculpt.blend`: (1) selecting {P:hero_name} and clicking the Sculpting
+workspace tab activates Sculpt Mode, displaying the Sculpt Mode header (Symmetry X/Y/Z, Dyntopo,
+Remesh, Options), the Sculpt toolbar, the bottom Brush Asset Shelf containing the `SculptDraw` brush
+tile (icon-only until hovered or selected), and matcap shading on the smooth-shaded subdivided
+sphere {P:hero_name} matching the reference; (2) clicking the `SculptDraw` tile in the bottom Brush
+Asset Shelf activates the Draw brush (showing `SculptDraw` in the header), and dragging across the
+centre of {P:hero_name} with `/cua/bin/drag X1 Y1 X2 Y2 1` creates a visible localized sculpted
+ridge/deformation on the smooth sphere surface compared to the pre-stroke screenshot in both
+programs matching the reference; (3) running Mask > Invert Mask (from the Sculpt Mode 3D Viewport
+header Mask menu) darkens the entire {P:hero_name} surface with the Sculpt mask overlay, and running
+Mask > Clear Mask removes the mask overlay while preserving the sculpted deformation matching the
+reference.
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; switch to the
-Sculpting workspace / Sculpt Mode (screenshot both); click Mask > Invert Mask in the viewport header
-(screenshot both); click Mask > Clear Mask in the viewport header (screenshot both).
+Steps, the same in both programs: start both on `sculpt.blend`; select {P:hero_name}; click the
+Sculpting workspace tab (screenshot both showing Sculpt controls, smooth matcap sphere, and the
+bottom Asset Shelf); click the `SculptDraw` tile in the Asset Shelf in both viewports (screenshot
+or confirm `SculptDraw` active before dragging), then perform an identical left-button drag across
+the centre of {P:hero_name} with `/cua/bin/drag X1 Y1 X2 Y2 1` (screenshot both showing the visible
+sculpted deformation); click Mask > Invert Mask in the viewport header (screenshot both); click
+Mask > Clear Mask in the viewport header (screenshot both).
 '''
 levels = [
   '''
-No higher level applies: Sculpt Mode does not activate, Sculpt controls are missing, or Mask > Invert
-Mask / Clear Mask fails to darken and restore the mesh surface.
+No higher level applies: Sculpt Mode does not activate, Sculpt controls are missing, the brush drag
+fails to visibly deform the mesh, or Mask > Invert Mask / Clear Mask fails.
 ''',
   '''
-Only this case: Sculpt Mode UI matches, or Mask Invert/Clear works, but there is a minor visual or
-header discrepancy.
+Only this case: Sculpt Mode UI, visible brush deformation, and Mask Invert/Clear all function, but
+one of them has a minor visual or header discrepancy compared to the reference.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

@@ -68,7 +68,7 @@ Everything the installed Blender 4.3.2 does:
   state and vice versa.
 - **Python API (`bpy`):** `bpy.data`, `bpy.context`, `bpy.ops` operators, `bpy.types` RNA types
   and properties, `bpy.props`, `bpy.utils`, `bpy.path`, `bpy.app`, `bpy.msgbus`, `bmesh`,
-  `mathutils`, `idprop`, `blf`, `gpu`, `imbuf` and `aud`, including custom classes registered via
+  `mathutils`, `idprop`, `blf`, `gpu` and `imbuf`, including custom classes registered via
   `bpy.utils.register_class`, driver expression evaluation (with restricted mode enforced by
   default) and `--python-exit-code` propagation.
 - **Modelling, geometry and modifiers:** mesh primitives and `BMesh` edit operations (extrude,

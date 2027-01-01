@@ -6,6 +6,7 @@ Usage:
 """
 from __future__ import annotations
 
+import colorsys
 import json
 import random
 import subprocess
@@ -21,11 +22,13 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     rng = random.SystemRandom()
+    # Generate a reliably chromatic hero color (high saturation) so grayscale/BW saves are always distinct
+    cr, cg, cb = colorsys.hsv_to_rgb(rng.uniform(0.0, 1.0), rng.uniform(0.75, 0.95), rng.uniform(0.68, 0.90))
     params = {
         "hero_name": rng.choice(["SculptPiece", "AssetCore", "DisplayMesh", "StageProp"]),
         "bevel_width": round(rng.uniform(0.04, 0.14), 2),
         "bevel_segments": rng.choice([2, 3]),
-        "color_rgb": [round(rng.uniform(0.15, 0.9), 2) for _ in range(3)],
+        "color_rgb": [round(cr, 2), round(cg, 2), round(cb, 2)],
         "anim_mid_frame": rng.choice([8, 12, 16]),
         "anim_end_x": round(rng.uniform(2.0, 4.5), 1),
         "move_x": round(rng.uniform(1.2, 2.8), 1),
@@ -81,6 +84,71 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.mesh.primitive_cone_add(location=(-1.0, 0.0, 0.5))
 bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, location=(1.2, 0.0, 0.5))
 bpy.ops.wm.obj_export(filepath=os.path.join(out, "part.obj"))
+
+# 4. paint.blend: UV-mapped cube with packed white PaintTex + local PaintDraw brush asset
+bpy.ops.wm.read_factory_settings(use_empty=False)
+cube = bpy.data.objects["Cube"]
+img = bpy.data.images.new("PaintTex", width=256, height=256)
+img.pixels = [0.92, 0.92, 0.92, 1.0] * (256 * 256)
+img.pack()
+mat = bpy.data.materials.new("PaintMat")
+mat.use_nodes = True
+nt = mat.node_tree
+bsdf = nt.nodes["Principled BSDF"]
+tex_node = nt.nodes.new("ShaderNodeTexImage")
+tex_node.image = img
+nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+nt.nodes.active = tex_node
+cube.data.materials.clear()
+cube.data.materials.append(mat)
+tb = bpy.data.brushes.new("PaintDraw", mode='TEXTURE_PAINT')
+tb.color = (0.05, 0.05, 0.05)
+tb.strength = 1.0
+tb.size = 24
+tb.use_fake_user = True
+tb.asset_mark()
+bpy.context.scene.tool_settings.image_paint.brush = tb
+bpy.context.scene.tool_settings.unified_paint_settings.size = 24
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "paint.blend"))
+
+# 5. sculpt.blend: smooth subdivided sphere with local SculptDraw brush asset for CUA sculpt strokes
+bpy.ops.wm.read_factory_settings(use_empty=False)
+bpy.ops.object.select_all(action='DESELECT')
+bpy.data.objects["Cube"].select_set(True)
+bpy.ops.object.delete()
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.5, location=(0, 0, 0.5))
+sc_obj = bpy.context.active_object
+sc_obj.name = p["hero_name"]
+for poly in sc_obj.data.polygons:
+    poly.use_smooth = True
+sb = bpy.data.brushes.new("SculptDraw", mode='SCULPT')
+if hasattr(sb, "sculpt_brush_type"):
+    sb.sculpt_brush_type = 'DRAW'
+sb.size = 75
+sb.strength = 0.85
+sb.use_fake_user = True
+sb.asset_mark()
+bpy.context.scene.tool_settings.sculpt.brush = sb
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "sculpt.blend"))
+
+# 6. transform.blend: visibly asymmetric mesh (torus + prominent +X pointer fin) for Z-rotation visibility
+bpy.ops.wm.read_factory_settings(use_empty=False)
+bpy.ops.object.select_all(action='DESELECT')
+bpy.data.objects["Cube"].select_set(True)
+bpy.ops.object.delete()
+bpy.ops.mesh.primitive_torus_add(location=(0, 0, 0.5))
+torus = bpy.context.active_object
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(1.5, 0, 0.5))
+fin = bpy.context.active_object
+fin.scale = (1.1, 0.25, 0.35)
+bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+bpy.ops.object.select_all(action='DESELECT')
+fin.select_set(True)
+torus.select_set(True)
+bpy.context.view_layer.objects.active = torus
+bpy.ops.object.join()
+torus.name = p["hero_name"]
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "transform.blend"))
 """,
         encoding="utf-8",
     )

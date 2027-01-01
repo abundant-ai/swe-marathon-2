@@ -6,31 +6,70 @@ id = "edit_mode_and_mesh_subdivide"
 weight = 1.0
 type = "rubric"
 description = '''
-Edit Mode entry, mesh selection, and Subdivide match the reference.
+Switching to the Modeling workspace, Edit Mode entry, mesh selection, Subdivide, interactive
+freehand Knife cutting, and single-face picking + numeric Extrude match the reference.
 
-All of these must hold on hero.blend: (1) selecting {hero_name} and pressing Tab enters Edit Mode,
-updating the viewport header to "Edit Mode", showing Vertex/Edge/Face select toggles and Edit Mode
-left toolbar icons, and highlighting mesh vertices/edges in orange; (2) pressing A selects all and
-Edge > Subdivide (or context menu Subdivide) increases the mesh subdivision visibly in the viewport
-just like the reference (ignore transient Adjust Last Operation / redo popups if dismissed by focus
-clicks); (3) returning to Object Mode (via the Mode dropdown > Object Mode or pressing Tab) restores
-Object Mode with the shaded torus matching the reference (ignore intermediate selection/wireframe
-highlight changes caused by refocus clicks before leaving Edit Mode).
+All of these must hold: (1) on hero.blend, selecting {P:hero_name} and clicking the Modeling
+workspace tab in the top bar switches to the dedicated Modeling workspace layout and activates Edit
+Mode, updating the viewport header to "Edit Mode", showing Vertex/Edge/Face select toggles and Edit
+Mode left toolbar icons, and highlighting mesh vertices/edges in orange; (2) pressing Alt+A
+deselects all vertices/edges (clearing the orange highlight) and pressing A restores full orange
+selection; (3) running Edge > Subdivide (or context menu Subdivide) visibly increases the mesh
+edge/face density in the framed viewport just like the reference (ignore transient Adjust Last
+Operation popups if dismissed by focus clicks); (4) pressing K activates the interactive Knife tool
+(showing the Knife green snap marker / preview cut line when hovering/clicking mesh geometry and
+modal status-bar hints including Confirm and Cancel), clicking two points diagonally across visible
+front faces shows a cut preview that Escape cancels without changing topology, and repeating K
+across those two points and pressing Enter confirms a visible new cut edge that persists after
+returning to Object Mode (verified by briefly re-entering Edit Mode + Alt+A and returning to Object
+Mode); (5) starting a fresh default scene (File > New > General), entering Edit Mode on the default Cube
+(`Tab`), switching to Face Select (`3`), deselecting all (`Alt+A`), clicking the top face of the
+Cube, and extruding upward (`E`, `1`, `Enter`) shows a raised selected top face and new horizontal
+edge loop at the old top height in Edit Mode, and pressing `Tab` to Object Mode with the N-sidebar
+open shows a 2 x 2 x 3 m column with Dimensions Z = `3 m` and Scale = `(1.000, 1.000, 1.000)`
+matching the reference; pressing `Ctrl+Z` once returns to Edit Mode with the extrusion still intact,
+pressing `Ctrl+Z` a second time undoes the extrusion back to the 2 m cube, and pressing `Tab` to
+Object Mode confirms Dimensions = `2 m` on all three axes matching the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; enter Edit Mode
-via Tab or Mode dropdown (screenshot both); select all (A) and run Edge > Subdivide (screenshot
-both); return to Object Mode via Mode dropdown > Object Mode (screenshot both).
+Steps, the same in both programs (focus each window via its outer title bar before sending keyboard
+shortcuts to it, and keep saved evidence screenshots compact—at most 10 named milestone captures
+total, skipping separate startup/splash or redundant intermediate captures so every milestone stays
+visible for grading): start both on `hero.blend`, dismiss the splash screen,
+select {P:hero_name}, click the Modeling workspace tab and press Numpad `.` (Frame Selected) so the
+torus fills the viewport (milestone 1: Modeling layout and orange Edit Mode selection); press Alt+A
+to deselect all (milestone 2: deselected vertices/edges and vertex dot color); press A to reselect
+all and run Edge > Subdivide (milestone 3: restored full orange selection with visibly denser
+subdivided mesh); press K and click two points diagonally across the front band to preview a Knife
+cut (milestone 4: Knife preview line, green snap markers, and modal status bar); press Escape to
+cancel (milestone 5: unchanged subdivided grid); press K again, click the same two points and press
+Enter to confirm, switch to Object Mode via Mode dropdown > Object Mode, then press Tab and Alt+A
+(milestone 6: deselected Edit Mode confirming the diagonal cut edge persisted across Object Mode)
+and press Tab back to Object Mode; finally choose File > New > General (default Cube), press Tab,
+`3` (Face Select), Alt+A, click the Cube's top face, and press `E`, `1`, `Enter` (milestone 7: Edit
+Mode showing the single raised selected top face and new horizontal edge loop); press Tab (Object
+Mode) and open the N-sidebar to verify Dimensions Z = `3 m` with Scale `(1.000, 1.000, 1.000)`
+(milestone 8); press `Ctrl+Z` once (milestone 9: Edit Mode re-entry with extrusion intact); press
+`Ctrl+Z` a second time to undo the extrusion and press Tab to Object Mode confirming Dimensions
+`2 m` on all axes (milestone 10).
 '''
 levels = [
   '''
-No higher level applies: Edit Mode does not activate, vertices/edges are not drawn, or Subdivide
-fails to modify the mesh.
+No higher level applies: Edit Mode does not activate, vertices/edges are not drawn, Alt+A/A
+selection toggling fails, Subdivide fails to modify the mesh, the interactive Knife tool fails to
+preview, cancel, or confirm a persistent cut edge, single-face selection + numeric Extrude fails to
+create the extruded loop and Dimensions Z = 3 m with Scale 1, the two-step Undo (mode exit then
+extrusion undo restoring 2 m dimensions) fails, or returning to Object Mode fails.
 ''',
   '''
-Only this case: Edit Mode activates and draws correctly, but Subdivide or return to Object Mode
-has a minor visual discrepancy.
+Only this case: all functional transitions succeed (Modeling workspace and Edit Mode activation,
+Alt+A/A selection toggle, Subdivide increasing mesh density, Knife preview, Escape cancel,
+Enter-confirmed persistent cut edge, single-face picking + E 1 Enter extrusion yielding the new loop
+and Z = 3 m with Scale 1, two-step Ctrl+Z undo restoring 2 m dimensions, and return to Object Mode),
+with a minor visual discrepancy in one of the operations (for example, altered unselected vertex
+dot color or glyph size compared to the reference).
 ''',
   '''
-Every condition holds for the submission and matches the reference.
+Every condition holds for the submission (including matching Edit Mode vertex/edge color and
+visual appearance) and matches the reference.
 ''',
 ]

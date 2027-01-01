@@ -4,7 +4,7 @@
 #   - Identical gold Blender 4.3.2 in /opt/gold (root:helper, invisible to uid 10001 submission)
 #   - Pre-built case bundle (/data/cases), sparse blender-test-data v4.3.2 (/data/testdata),
 #     and upstream tests/python (/data/upstream_src), all root-only (0700)
-#   - XFCE4 desktop, Xephyr, xrestop, wmctrl and cua-verifier (cua-v0.1.3) for the GUI rubric stage
+#   - XFCE4 desktop, Xephyr, xrestop, wmctrl and cua-verifier (cua-v0.1.4) for the GUI rubric stage
 
 # ---------------------------------------------------------------- gold build (not in final image)
 # Keep this stage identical to environment/Dockerfile up to the split marker.
@@ -28,8 +28,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN printf '%s\n' '#!/bin/sh' \
       'm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)' \
-      '[ "$m" = max ] && m=$(awk "/MemAvailable/{print \$2*1024}" /proc/meminfo)' \
-      'j=$(( m / 2684354560 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$(nproc)" ] && j=$(nproc); echo "$j"' \
+      'case "$m" in' \
+      '  ""|*[!0-9]*) j=$(awk "/^MemAvailable:/{print int(\$2/2621440)}" /proc/meminfo 2>/dev/null || echo 1) ;;' \
+      '  *) j=$(( m / 2684354560 )) ;;' \
+      'esac' \
+      'case "$j" in ""|*[!0-9]*) j=1 ;; esac' \
+      'n=$(nproc 2>/dev/null || echo 1)' \
+      '[ "$j" -lt 1 ] && j=1; [ "$j" -gt "$n" ] && j=$n; echo "$j"' \
       > /usr/local/bin/build-jobs && chmod +x /usr/local/bin/build-jobs
 WORKDIR /dl
 COPY gold/ /build/gold/
@@ -105,6 +110,14 @@ RUN python3 /h/gen_cases.py /src/blender /data/testdata /data/cases \
  && /opt/blender/blender -b --factory-startup -noaudio --threads 1 --python-exit-code 1 --python-expr \
       "import bpy; bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(); bpy.ops.mesh.primitive_torus_add(major_segments=24, minor_segments=12, location=(1.5, -2.0, 0.75)); o=bpy.context.active_object; o.name='RefCompressedTorus'; o['ref_tag']='zstd_fixture'; o['ref_code']=7331; im=bpy.data.images.new('RefPackedTex', width=16, height=16); im.pixels=[c for y in range(16) for x in range(16) for c in (x/15.0, (15-y)/15.0, ((x+y)%16)/15.0, 1.0)]; im.pack(); im.use_fake_user=True; bpy.ops.wm.save_as_mainfile(filepath='/data/cases/blend_io/read_reference_compressed/ref_compressed.blend', compress=True)" \
  && python3 -c "h=open('/data/cases/blend_io/read_reference_compressed/ref_compressed.blend','rb').read(4); assert h==b'\x28\xb5\x2f\xfd', f'expected zstd magic, got {h!r}'" \
+ && /opt/blender/blender -b --factory-startup -noaudio --threads 1 --python-exit-code 1 --python-expr \
+      "import bpy; bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(); bpy.ops.mesh.primitive_cone_add(vertices=12, radius1=1.0, radius2=0.2, depth=1.8, location=(1.0, -0.5, 0.75), rotation=(0.2, -0.3, 0.4)); o=bpy.context.active_object; o.name='RefAsymCone'; o.data.vertices[0].co.x+=0.35; m1=bpy.data.materials.new('MatRed'); m1.use_nodes=True; m1.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(0.8, 0.25, 0.15, 1.0); m2=bpy.data.materials.new('MatBlue'); m2.use_nodes=True; m2.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(0.15, 0.35, 0.85, 1.0); o.data.materials.append(m1); o.data.materials.append(m2); [setattr(p,'material_index',i%2) for i,p in enumerate(o.data.polygons)]; bpy.ops.export_scene.fbx(filepath='/data/cases/io_3d/read_reference_fbx/ref_model.fbx'); bpy.ops.wm.stl_export(filepath='/data/cases/io_3d/read_reference_stl_binary/ref_model.stl', ascii_format=False); bpy.ops.wm.stl_export(filepath='/data/cases/io_3d/read_reference_stl_ascii/ref_model.stl', ascii_format=True); bpy.ops.wm.ply_export(filepath='/data/cases/io_3d/read_reference_ply_binary/ref_model.ply', ascii_format=False); bpy.ops.wm.ply_export(filepath='/data/cases/io_3d/read_reference_ply_ascii/ref_model.ply', ascii_format=True); bpy.ops.export_scene.gltf(filepath='/data/cases/io_3d/read_reference_gltf_glb/ref_model.glb', export_format='GLB'); bpy.ops.export_scene.gltf(filepath='/data/cases/io_3d/read_reference_gltf_separate/ref_model.gltf', export_format='GLTF_SEPARATE')" \
+ && /opt/blender/blender -b --factory-startup -noaudio --threads 1 --python-exit-code 1 --python-expr \
+      "import bpy; c=bpy.data.objects['Cube']; c.location=(0.0,0.0,0.0); d=c.driver_add('location',0).driver; d.type='SCRIPTED'; d.expression=chr(95)*2+'import'+chr(95)*2+'('+chr(39)+'math'+chr(39)+').sin(1.0) + 2.5'; bpy.ops.wm.save_as_mainfile(filepath='/data/cases/mutate/autoexec_default_blocked/autoexec_test.blend')" \
+ && cp /data/cases/mutate/autoexec_default_blocked/autoexec_test.blend /data/cases/mutate/autoexec_explicit_disable/autoexec_test.blend \
+ && cp /data/cases/mutate/autoexec_default_blocked/autoexec_test.blend /data/cases/mutate/autoexec_explicit_enable/autoexec_test.blend \
+ && /opt/blender/blender -b --factory-startup -noaudio --threads 1 --python-exit-code 1 --python-expr \
+      "import bpy, os; w=h=32; im=bpy.data.images.new('RefImg',width=w,height=h,alpha=True,float_buffer=True); im.pixels=[c for y in range(h) for x in range(w) for c in (0.15+0.75*(x/(w-1)), 0.1+0.8*(y/(h-1)), 0.8 if ((x//4+2*(y//4))%3==0) else 0.15, 0.25+0.70*(x/(w-1))*(1.0-0.5*(y/(h-1))))]; sc=bpy.context.scene; d='/data/cases/io_media/read_reference_images'; [ (setattr(sc.render.image_settings,'file_format',fmt), setattr(sc.render.image_settings,'color_mode','RGBA' if fmt in ('PNG','TIFF','WEBP','OPEN_EXR') else 'RGB'), im.save_render(filepath=os.path.join(d,fn),scene=sc)) for fmt,fn in (('PNG','ref_img.png'),('JPEG','ref_img.jpg'),('TIFF','ref_img.tif'),('WEBP','ref_img.webp'),('OPEN_EXR','ref_img.exr'),('HDR','ref_img.hdr')) ]" \
  && rm -rf /h
 
 # ---------------------------------------------------------------- verifier image
@@ -133,7 +146,7 @@ RUN useradd --uid 10001 --create-home --shell /bin/bash dev \
  && useradd --uid 10002 --create-home --shell /bin/bash helper \
  && mkdir -p /app/rebuild \
  && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-      "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.3/cua_verifier-0.1.3-py3-none-any.whl" \
+      "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.4/cua_verifier-0.1.4-py3-none-any.whl" \
       "pydantic-ai-slim[anthropic,openai,google]==2.79.0" "anthropic==2.17.0" \
  && /opt/cua-venv/bin/cua-verify run --help > /dev/null
 COPY --from=gold /opt/blender/ /opt/gold/

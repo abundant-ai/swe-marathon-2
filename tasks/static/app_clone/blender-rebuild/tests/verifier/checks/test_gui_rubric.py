@@ -5,13 +5,13 @@ import json
 import subprocess
 
 from ..contracts import CheckResult, EvaluationError, VerificationContext
-from ..harness import kill_user, reset_shared_paths
+from ..harness import kill_user, reset_shared_paths, run_stage_supervised
 
 
 def test_gui_rubric(context: VerificationContext) -> CheckResult:
     reset_shared_paths(context.run, context.uid)
     try:
-        p = subprocess.run(["bash", str(context.here / "cua/cua_stage.sh")], check=False, timeout=context.cua_timeout)
+        p = run_stage_supervised(["bash", str(context.here / "cua/cua_stage.sh")], timeout=context.cua_timeout)
     except subprocess.TimeoutExpired as e:
         raise EvaluationError("CUA stage timed out") from e
     finally:

@@ -9,14 +9,19 @@ description = '''
 Switching Render Engine in Properties > Render tab updates engine-specific panels identically.
 
 All of these must hold on hero.blend: (1) opening the Render tab (back of camera icon) in Properties
-shows Render Engine set to Cycles with Cycles Sampling / Light Paths panels matching the reference;
-(2) switching Render Engine to EEVEE updates the Render tab to show EEVEE Sampling / Raytracing /
-Shadows panels matching the reference; (3) switching Render Engine to Workbench updates the Render
-tab to show Workbench Lighting / Color / Options panels matching the reference.
+and maximizing Properties (`Ctrl+Space` while hovering over it, or widening it so names and values
+are unclipped) shows Render Engine set to Cycles with Cycles Device, Sampling (Viewport/Render Max
+Samples), and Light Paths panels matching the reference; (2) switching Render Engine to EEVEE
+updates the Render tab to show EEVEE Sampling (including nested Shadows) and Raytracing panels
+matching the reference; (3) switching Render Engine to Workbench updates the Render tab to show
+Workbench Lighting (Studio + preview sphere), Color (Material), and Options (including Specular
+Lighting checkbox) with matching panel labels and controls.
 
-Steps, the same in both programs: start both on `hero.blend`; open the Render tab in Properties
-(screenshot Cycles); switch Render Engine dropdown to EEVEE (screenshot both); switch Render Engine
-dropdown to Workbench (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; click the Render tab (camera-back
+icon) in Properties, hover over Properties and press `Ctrl+Space` to maximize the Properties editor
+so engine names, sample counts, and Workbench Options checkboxes are completely unclipped
+(screenshot Cycles); switch the Render Engine dropdown to EEVEE (screenshot both); switch the Render
+Engine dropdown to Workbench (screenshot both).
 '''
 levels = [
   '''
@@ -24,8 +29,8 @@ No higher level applies: Render tab or Render Engine selector is missing, or swi
 to update the engine-specific panels.
 ''',
   '''
-Only this case: two of the three render engine panels match while one engine shows a minor panel
-discrepancy.
+Only this case: two of the three render engine panels match while one engine shows a minor panel,
+label/caption, or default-control discrepancy.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

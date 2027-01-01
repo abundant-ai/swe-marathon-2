@@ -28,9 +28,11 @@ import lzma
 import os
 import re
 import stat
+import struct
 import subprocess
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -139,8 +141,11 @@ def _decompress_zstd(data: bytes, limit: int) -> bytes:
     except ImportError as exc:
         raise ValueError(f"zstd decompression unavailable: {exc}") from exc
     dctx = zstandard.ZstdDecompressor()
-    with dctx.stream_reader(io.BytesIO(data)) as reader:
-        out = reader.read(limit + 1)
+    try:
+        with dctx.stream_reader(io.BytesIO(data)) as reader:
+            out = reader.read(limit + 1)
+    except zstandard.ZstdError as exc:
+        raise ValueError(f"corrupt zstd stream: {exc}") from exc
     if len(out) > limit:
         raise ValueError("zstd stream exceeds inspection limit")
     return out
@@ -175,12 +180,11 @@ def _inspect_payload(
             if fingerprint(data, suf) in upstream:
                 return f"archive contains Blender 4.3.2 upstream source: {name}"
 
-    if depth >= MAX_ARCHIVE_DEPTH:
-        return None
-
     head = data[:512]
     if not _is_archive_bytes(name, head):
         return None
+    if depth >= MAX_ARCHIVE_DEPTH:
+        return f"archive nesting exceeds maximum depth ({MAX_ARCHIVE_DEPTH}): {name}"
 
     # ZIP / WHL / JAR
     if head.startswith(b"PK\x03\x04") or low.endswith((".zip", ".whl", ".jar")):
@@ -201,7 +205,18 @@ def _inspect_payload(
                     err = _inspect_payload(f"{name}!{info.filename}", payload, upstream, depth=depth + 1, budget=budget)
                     if err:
                         return err
-        except (zipfile.BadZipFile, ValueError) as exc:
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            lzma.LZMAError,
+            struct.error,
+            NotImplementedError,
+            RuntimeError,
+            EOFError,
+            OSError,
+            ValueError,
+        ) as exc:
             return f"cannot inspect zip archive {name}: {exc}"
         return None
 
@@ -224,7 +239,7 @@ def _inspect_payload(
         elif head.startswith(b"\x28\xb5\x2f\xfd") or low.endswith((".zst", ".tzst")):
             inner = _decompress_zstd(data, MAX_ARCHIVE_BYTES)
             inner_name = name[:-4] if low.endswith(".zst") else (name[:-5] + ".tar" if low.endswith(".tzst") else name + ".inner")
-    except (OSError, EOFError, lzma.LZMAError, ValueError) as exc:
+    except (OSError, EOFError, zlib.error, lzma.LZMAError, ValueError) as exc:
         return f"cannot decompress archive {name}: {exc}"
 
     if inner is not None:
@@ -260,7 +275,7 @@ def _inspect_payload(
                     err = _inspect_payload(f"{name}!{m.name}", payload, upstream, depth=depth + 1, budget=budget)
                     if err:
                         return err
-        except (tarfile.TarError, ValueError, OSError) as exc:
+        except (tarfile.TarError, zlib.error, lzma.LZMAError, EOFError, ValueError, OSError) as exc:
             return f"cannot inspect tar archive {name}: {exc}"
     return None
 

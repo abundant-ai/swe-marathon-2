@@ -6,27 +6,36 @@ id = "geometry_nodes_workspace_and_edit"
 weight = 1.0
 type = "rubric"
 description = '''
-Geometry Nodes workspace creates a node tree on {hero_name} and updates the 3D Viewport live.
+Geometry Nodes workspace creates a node tree on {P:hero_name} and visibly updates evaluated geometry.
 
 All of these must hold on hero.blend: (1) clicking the Geometry Nodes workspace tab opens the
 Geometry Nodes editor alongside the 3D Viewport and Spreadsheet matching the reference; (2) with
-{hero_name} selected, clicking "New" in the Geometry Nodes editor header creates a node group
-showing Group Input linked to Group Output; (3) inserting a Subdivide Mesh node (Add > Mesh >
-Operations > Subdivide Mesh) between Group Input and Group Output visibly subdivides/smooths
-{hero_name} in the 3D Viewport and shows the connected node in the graph matching the reference.
+{P:hero_name} selected, switching the 3D Viewport to Wireframe shading (so mesh edges are visible)
+and clicking "New" in the Geometry Nodes editor header creates a node group showing Group Input
+linked to Group Output with the initial vertex/face counts visible in the Spreadsheet; (3)
+inserting a Subdivide Mesh node (Add > Mesh > Operations > Subdivide Mesh) between Group Input and
+Group Output visibly increases the wireframe edge density of {P:hero_name} in the 3D Viewport and
+increases the evaluated Mesh vertex/face counts in the Spreadsheet matching the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; click Geometry
-Nodes workspace tab; click "New" in the Geometry Nodes editor (screenshot both); add and link a
-Subdivide Mesh node between Group Input and Group Output (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; select {P:hero_name}; click the
+Geometry Nodes workspace tab; switch the 3D Viewport to Wireframe shading (`Z` -> Wireframe or
+header button) and frame the torus (`Numpad .`); click "New" in the Geometry Nodes editor
+(screenshot both showing initial wireframe and Spreadsheet counts); run `Add > Mesh > Operations >
+Subdivide Mesh` and drop the node body squarely across the `Group Input -> Group Output` wire (not
+just its border) so the wire auto-splices—confirm both `Mesh` input and output sockets are wired
+with NO straight bypass wire passing behind the node (if counts stay unchanged or a bypass wire
+remains, drag the node title across the wire or connect `Group Input.Geometry -> Subdivide
+Mesh.Mesh` and `Subdivide Mesh.Mesh -> Group Output.Geometry` manually before grading), then capture
+both windows showing denser wireframe and increased Spreadsheet Vertex and Face row counts.
 '''
 levels = [
   '''
 No higher level applies: Geometry Nodes workspace does not open, creating a node tree fails, or
-inserting Subdivide Mesh does not update the viewport mesh.
+inserting Subdivide Mesh does not increase wireframe edge density / Spreadsheet vertex counts.
 ''',
   '''
-Only this case: Geometry Nodes workspace opens and creates Group Input -> Group Output, but
-inserting or evaluating the Subdivide Mesh node has a minor visual or layout discrepancy.
+Only this case: Geometry Nodes workspace opens and links Subdivide Mesh, but either the wireframe
+density change or the Spreadsheet count update has a minor discrepancy.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

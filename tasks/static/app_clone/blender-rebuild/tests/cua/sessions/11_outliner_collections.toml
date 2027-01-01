@@ -6,28 +6,48 @@ id = "outliner_collections_and_visibility"
 weight = 1.0
 type = "rubric"
 description = '''
-Outliner visibility toggles and new Collection creation match the reference.
+Outliner visibility toggles, Collection creation, interactive Add/Duplicate/Delete, and Undo/Redo
+match the reference.
 
-All of these must hold on hero.blend: (1) clicking the eye (Hide in Viewport) icon next to
-{hero_name} in the Outliner hides {hero_name} from the 3D Viewport while keeping Camera and Light
-visible, matching the reference; (2) clicking the eye icon again restores {hero_name} in the 3D
-Viewport; (3) clicking the "New Collection" button in the Outliner header (or right-click Scene
-Collection > New Collection) adds a new collection entry in the Outliner hierarchy matching the
-reference.
+All of these must hold on hero.blend (organized into Group A and Group B):
+Group A (Outliner visibility and collection UI): (1) after widening the Outliner divider so object
+names and header icons are legible, clicking the eye (Hide in Viewport) icon next to {P:hero_name}
+hides {P:hero_name} from the 3D Viewport while keeping Camera and Light visible, and clicking the
+eye icon again restores {P:hero_name}; (2) clicking the "New Collection" button in the Outliner
+header (or right-click Scene Collection > New Collection) adds a new collection entry (`Collection 2`)
+in the Outliner matching the reference — do NOT substitute keyboard shortcuts such as `C` if the
+Outliner header button and context-menu entry are missing or disabled.
+Group B (Interactive object lifecycle & shortcuts): (3) adding a Cube via Add > Mesh > Cube (or
+Shift+A > Mesh > Cube), duplicating and lifting it with Shift+D, Z, `4`, Enter so a visibly separate
+upper `Cube.001` appears above the origin at Z=4 m, deleting `Cube.001` with X > Delete, pressing
+Ctrl+Z (Undo) to restore `Cube.001` at Z=4 m, and pressing Ctrl+Shift+Z (Redo shortcut — do NOT
+substitute Edit > Redo menu if Ctrl+Shift+Z fails) to remove `Cube.001` again updates both the 3D
+Viewport silhouettes (with the original Cube stationary) and the widened Outliner object list
+identically to the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; click the eye icon beside {hero_name}
-in the Outliner (screenshot both); click the eye icon again to unhide (screenshot both); create a
-new collection in the Outliner (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; widen both Outliners until names and
+eye icons are legible (screenshot baseline); click the eye icon beside {P:hero_name} (screenshot
+hidden) and click again to unhide (screenshot restored); create a new collection via the Outliner
+header "New Collection" button (or Outliner right-click > New Collection; do not fall back to `C` if
+both UI controls are absent) (screenshot); hover the 3D Viewport, run Shift+A > Mesh > Cube
+(screenshot added Cube), run Shift+D -> Z -> `4` -> Enter (screenshot visibly separated upper
+`Cube.001` and Outliner), run X > Delete (screenshot `Cube.001` gone), Ctrl+Z (screenshot `Cube.001`
+restored at Z=4 m), and Ctrl+Shift+Z (screenshot `Cube.001` removed again by the Redo shortcut; do
+not substitute menu Redo).
 '''
 levels = [
   '''
-No higher level applies: Outliner visibility toggle fails to hide/show {hero_name} in the viewport,
-or creating a new collection fails.
+No higher level applies: neither Group A (both eye-icon transitions AND collection creation via the
+Outliner UI button/context menu) nor Group B (all five Add/Duplicate/Delete/Ctrl+Z/Ctrl+Shift+Z
+transitions in both viewport and Outliner) completes using the specified controls.
 ''',
   '''
-Only this case: visibility toggling works, or creating a new collection works, but not both.
+Only this case: exactly one of Group A (both eye-icon transitions plus collection creation via the
+Outliner UI control) or Group B (all five Add/Duplicate/Delete/Ctrl+Z/Ctrl+Shift+Z transitions)
+succeeds completely using the specified controls, while the other group fails.
 ''',
   '''
-Every condition holds for the submission and matches the reference.
+Every condition holds for the submission (both Group A and Group B succeed completely using the
+specified controls) and matches the reference.
 ''',
 ]

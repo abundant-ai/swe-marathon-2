@@ -20,8 +20,8 @@ OUTPUT = Path("/logs/verifier")
 RUN = Path("/run/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
-GRADE_TIMEOUT = 4 * 3600 + 1800
-CUA_TIMEOUT = 3 * 3600 + 900
+GRADE_TIMEOUT = 3 * 3600
+CUA_TIMEOUT = 2 * 3600 + 1800
 RESERVE = OUTPUT / ".reward.reserve"
 
 

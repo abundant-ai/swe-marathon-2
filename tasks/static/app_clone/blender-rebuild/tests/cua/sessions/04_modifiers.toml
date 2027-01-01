@@ -10,13 +10,16 @@ Adding and configuring a Subdivision Surface and Bevel modifier via the Properti
 
 All of these must hold on hero.blend: (1) opening the Modifiers tab (wrench icon) in the Properties
 editor and clicking Add Modifier > Generate > Subdivision Surface adds a Subdivision modifier panel
-and visibly smooths {hero_name} in the 3D Viewport; (2) adding a Bevel modifier and setting Amount
-to {bevel_width} and Segments to {bevel_segments} updates both the Properties UI fields and the
-viewport geometry to match the reference.
+and visibly smooths {P:hero_name} in the framed 3D Viewport; (2) adding a Bevel modifier, setting
+Limit Method to None and Segments to {P:bevel_segments}, and setting Amount first to `0.01` and then
+to `{P:bevel_width}` visibly changes the beveled torus surface between `0.01` and `{P:bevel_width}`
+while updating the Properties UI fields to match the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; open the Modifiers
-tab; add Subdivision Surface (screenshot both); add Bevel, set Amount={bevel_width} and
-Segments={bevel_segments} (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; select {P:hero_name}, press Numpad `.`
+(Frame Selected), and widen the Properties column if needed; open the Modifiers tab; add Subdivision
+Surface (screenshot both); add Bevel, set Limit Method=None, Segments={P:bevel_segments}, and
+Amount=0.01 (screenshot both); change Amount to {P:bevel_width} (screenshot both, confirming the
+visible geometry change between 0.01 and {P:bevel_width}).
 '''
 levels = [
   '''

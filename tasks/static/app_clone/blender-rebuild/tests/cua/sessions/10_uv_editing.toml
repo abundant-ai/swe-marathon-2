@@ -6,17 +6,30 @@ id = "uv_editing_workspace_and_unwrap"
 weight = 1.0
 type = "rubric"
 description = '''
-UV Editing workspace displays the 2D UV map of {hero_name} and responds to UV Unwrap.
+UV Editing workspace displays the 2D UV map of {P:hero_name} and responds to UV Unwrap.
 
 All of these must hold on hero.blend: (1) clicking the UV Editing workspace tab opens the split
-layout with the UV Editor (left) and 3D Viewport (right) in Edit Mode on {hero_name}; (2) pressing
-A in the 3D Viewport selects all faces and displays the torus UV grid in the left UV Editor matching
-the reference; (3) running UV > Smart UV Project (or UV > Unwrap) updates the UV layout in the UV
-Editor cleanly matching the reference.
+layout with the UV Editor (left) and 3D Viewport (right) in Edit Mode on {P:hero_name}; (2) pressing
+Alt+A in the 3D Viewport deselects the mesh and clears the UV grid from the left UV Editor, and
+pressing A restores full selection and displays the torus UV grid in the left UV Editor matching
+the reference; (3) running UV > Unwrap > Smart UV Project (scrolling the 3D Viewport header
+horizontally if `UV` is clipped, keeping defaults and clicking OK/Unwrap) updates the UV layout to
+packed islands in the UV Editor cleanly matching the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; click the UV
-Editing workspace tab; press A in the 3D Viewport (screenshot both); run UV > Smart UV Project in
-the 3D Viewport header (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; select {P:hero_name}; middle-drag the
+top workspace bar left if needed and click the UV Editing workspace tab (screenshot both showing
+Edit Mode and the initial UV grid); for each window in turn, click that window's outer title bar to
+give it X11 keyboard focus (hovering from the other window does NOT switch keyboard focus), move
+the pointer inside that window's right-hand 3D Viewport, and press `Alt+A` (if unchanged on either
+side, re-click its outer title bar, hover its 3D Viewport, and retry `Alt+A` once; do not use the UV
+Editor panel or Select menu as a substitute; screenshot both showing deselected torus and empty UV
+tile); again focus each window via its outer title bar, keep the pointer inside its right-hand 3D
+Viewport, and press `A` (screenshot both showing restored selection and UV grid); scroll the 3D
+Viewport header if needed and open `UV > Unwrap > Smart UV Project` with defaults (screenshot both
+showing the open dialogs with defaults), then click OK/Unwrap on each focused dialog and verify the
+dialog closes (if a dialog remains open because the window was unfocused, click its OK/Unwrap button
+so the operator executes once; once the dialog has closed, do NOT re-open Smart UV Project a second
+time even if the UV grid remained unchanged; screenshot both showing the final UV Editor state).
 '''
 levels = [
   '''

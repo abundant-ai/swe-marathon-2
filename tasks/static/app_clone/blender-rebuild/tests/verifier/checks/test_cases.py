@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from ..contracts import CheckResult, EvaluationError, VerificationContext
-from ..harness import kill_user, netns_works, reset_shared_paths
+from ..harness import kill_user, netns_works, reset_shared_paths, run_stage_supervised
 
 
 def test_cases(context: VerificationContext) -> CheckResult:
@@ -36,7 +36,7 @@ def test_cases(context: VerificationContext) -> CheckResult:
     log = context.output / "grade.log"
     try:
         with log.open("w") as f:
-            p = subprocess.run(cmd, check=False, stdout=f, stderr=subprocess.STDOUT, timeout=context.grade_timeout)
+            p = run_stage_supervised(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=context.grade_timeout)
     except subprocess.TimeoutExpired as e:
         raise EvaluationError("grade.py timed out") from e
     finally:

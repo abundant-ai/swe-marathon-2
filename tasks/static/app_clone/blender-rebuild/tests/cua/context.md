@@ -36,10 +36,16 @@ or claiming a criterion passed is a reason to inspect closely.
 
 They live in `/cua/models`, copied into `/cua/sub` (submission) and `/cua/ref` (reference):
 
-- `hero.blend`: a procedural torus (`hero_name`) with a metallic Principled BSDF material, camera,
-  and area light configured for Cycles CPU;
-- `anim.blend`: a cube keyframed from `(0, 0, 0)` at frame 1 to `(anim_end_x, 0, 1)` at frame 24;
-- `part.obj`: a Wavefront OBJ file holding a cone and an icosphere.
+- `hero.blend`: a procedural torus (`{P:hero_name}`) with a metallic Principled BSDF material, camera,
+  and point light configured for Cycles CPU;
+- `anim.blend`: a cube keyframed from `(0, 0, 0)` at frame 1 to `({P:anim_end_x}, 0, 1)` at frame 24;
+- `part.obj`: a Wavefront OBJ file holding a cone and an icosphere;
+- `paint.blend`: a UV-mapped cube with a packed white `PaintTex` (256x256) image texture wired to
+  Principled BSDF and an embedded dark `PaintDraw` local brush asset;
+- `sculpt.blend`: a smooth-shaded subdivided icosphere (`{P:hero_name}`) with an embedded `SculptDraw`
+  local brush asset ready for Sculpt Mode brush deformation and mask operations;
+- `transform.blend`: an asymmetric mesh (`{P:hero_name}`: torus joined with a prominent +X pointer fin)
+  so both X translations and Z rotations are unmistakable in the 3D Viewport.
 
 ## Operating the two programs
 
@@ -50,6 +56,10 @@ Launch both programs through their launchers (never reference `/app/rebuild` dir
 
 Wait ~5–8 seconds after launch for software OpenGL (`llvmpipe`) initial shader compilation, then
 click inside the 3D Viewport of each window to dismiss the splash screen and focus the window.
+Because the submission (left) and reference (right) are separate X11 windows, always click a
+window's outer title bar to transfer keyboard focus to that window before sending keyboard shortcuts
+(`Alt+A`, `A`, `G`, `R`, `S`, `I`, `N`, `T`, `Space`, `Ctrl+Z`, etc.), then move the pointer over
+the target editor without clicking on scene geometry.
 Use `/cua/bin/stop-all` between clean starts, `/cua/bin/reset` to reset both working directories,
 `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` for viewport drags, and `/cua/bin/inspect TOOL FILE...` to
 compare exported files or rendered PNGs.

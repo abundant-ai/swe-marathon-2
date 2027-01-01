@@ -6,28 +6,50 @@ id = "interactive_transform_shortcuts"
 weight = 1.0
 type = "rubric"
 description = '''
-Interactive keyboard transforms (G X {move_x}, R Z {rot_z}) update viewport pose and Transform UI.
+Interactive keyboard transforms (G X {P:move_x}, R Z {P:rot_z}, local S X X 2 + Undo) on the
+asymmetric `transform.blend` mesh visibly update both viewport pose and the Transform UI.
 
-All of these must hold on hero.blend: (1) with {hero_name} selected and the N-sidebar Item >
-Transform panel visible, pressing G, then X, typing `{move_x}`, and pressing Enter moves {hero_name}
-along +X in the 3D Viewport and updates Location X to `{move_x} m` matching the reference; (2) next
-pressing R, then Z, typing `{rot_z}`, and pressing Enter rotates {hero_name} around Z and updates
-Rotation Z to `{rot_z}°` matching the reference (ignore transient Adjust Last Operation popups if
-dismissed).
+All of these must hold on `transform.blend`: (1) with the asymmetric {P:hero_name} (torus with a
+prominent +X pointer fin) selected and the N-sidebar Item > Transform panel visible (panning each
+viewport ~160 px left via Shift+middle-drag first so the translated and stretched mesh stays fully
+clear of the sidebar), pressing G, then X, typing `{P:move_x}`, and pressing Enter visibly moves
+{P:hero_name} along +X in the 3D Viewport with its orange selection outline intact and updates
+Location X to `{P:move_x} m` matching the reference; (2) next pressing R, then Z, typing
+`{P:rot_z}`, and pressing Enter visibly rotates the pointer fin counter-clockwise around Z in the 3D
+Viewport with its orange selection outline intact and updates Rotation Z to `{P:rot_z}°` matching
+the reference; (3) next pressing S, then X twice (`X`, `X`) to constrain to the object's local X
+axis, typing `2`, and pressing Enter visibly stretches {P:hero_name} along its rotated local X axis
+in the 3D Viewport with its orange selection outline intact and updates Scale to
+`(2.000, 1.000, 1.000)` with doubled X dimension (`6.6 m` vs `3.3 m`, Y `2.5 m`, Z `0.5 m`)
+matching the reference, and pressing Ctrl+Z once restores Scale to `(1.000, 1.000, 1.000)`, the
+rotated unscaled silhouette, and the orange selection outline (ignore transient Adjust Last
+Operation popups if dismissed).
 
-Steps, the same in both programs: start both on `hero.blend`; select {hero_name} and press N to open
-Transform sidebar; with pointer in the 3D Viewport run G -> X -> `{move_x}` -> Enter (screenshot
-both); run R -> Z -> `{rot_z}` -> Enter (screenshot both).
+Steps, the same in both programs: start both on `transform.blend`; select {P:hero_name}, press N to
+open Transform sidebar, and Shift+middle-drag ~160 px left in each viewport so the entire stretched
+mesh stays unobstructed by the sidebar (screenshot baseline showing pointer fin along +X and orange
+selection outline); with pointer in the 3D Viewport run G -> X -> `{P:move_x}` -> Enter (screenshot
+both); run R -> Z -> `{P:rot_z}` -> Enter (screenshot both showing the rotated fin orientation and
+Rotation Z = `{P:rot_z}°`); run S -> X -> X -> `2` -> Enter (screenshot both showing the local-X
+stretched silhouette, orange selection outline, and Scale `(2.000, 1.000, 1.000)` with updated
+Dimensions); press Ctrl+Z once and confirm Scale returns to `(1.000, 1.000, 1.000)` with the rotated
+unscaled pose and selection outline (screenshot both).
 '''
 levels = [
   '''
-No higher level applies: G/X translate or R/Z rotate fails to move/rotate {hero_name} or Transform
-sidebar values do not match `{move_x}` / `{rot_z}`.
+No higher level applies: G/X translate, R/Z rotate, or local S/X/X scale + Ctrl+Z undo fails to
+transform {P:hero_name} in the viewport, or committed Transform sidebar values do not match
+`{P:move_x}`, `{P:rot_z}`, and Scale `(2.000, 1.000, 1.000)` -> `(1.000, 1.000, 1.000)` at displayed
+precision (accept equivalent trailing zeros).
 ''',
   '''
-Only this case: one of G/X translate or R/Z rotate matches while the other has a minor discrepancy.
+Only this case: all three committed transforms and Ctrl+Z undo match the reference's geometry and
+numeric Transform sidebar values at displayed precision (accept equivalent trailing zeros), with a
+minor visual discrepancy in at most one operation (for example, the orange selection outline is
+missing during scaling while present in the reference).
 ''',
   '''
-Every condition holds for the submission and matches the reference.
+Every condition holds for the submission (including matching orange selection outline across every
+transform state) and matches the reference.
 ''',
 ]

@@ -13,6 +13,17 @@ import sys
 import numpy as np
 
 
+def _expected_format_for_path(path: str) -> str | None:
+    low = path.lower()
+    if low.endswith(".exr"):
+        return "openexr"
+    if low.endswith(".hdr"):
+        return "hdr"
+    if low.endswith(".tga"):
+        return "targa"
+    return None
+
+
 def _read_exr_layers(path: str) -> list[dict]:
     import OpenImageIO as oiio  # type: ignore[import-not-found]
 
@@ -20,6 +31,10 @@ def _read_exr_layers(path: str) -> list[dict]:
     if inp is None:
         raise ValueError(f"OpenImageIO failed to open {path}: {oiio.geterror()}")
     try:
+        expected_fmt = _expected_format_for_path(path)
+        actual_fmt = str(inp.format_name() or "").lower()
+        if expected_fmt is not None and actual_fmt != expected_fmt:
+            raise ValueError(f"unexpected format {actual_fmt!r} for {path} (expected {expected_fmt!r})")
         subimages: list[dict] = []
         sub = 0
         while True:
@@ -34,8 +49,14 @@ def _read_exr_layers(path: str) -> list[dict]:
             subimages.append(
                 {
                     "subimage": sub,
+                    "x": int(spec.x),
+                    "y": int(spec.y),
                     "width": int(spec.width),
                     "height": int(spec.height),
+                    "full_x": int(spec.full_x),
+                    "full_y": int(spec.full_y),
+                    "full_width": int(spec.full_width),
+                    "full_height": int(spec.full_height),
                     "channels": names,
                     "data": arr,
                 }
@@ -55,6 +76,25 @@ def _block_mean(arr: np.ndarray, factor: int = 4) -> np.ndarray:
     if cropped.shape[0] == 0 or cropped.shape[1] == 0:
         return arr
     return cropped.reshape(bh, factor, bw, factor, c).mean(axis=(1, 3))
+
+
+def _compare_depth_channel(va: np.ndarray, vb: np.ndarray, tol: float = 0.05) -> tuple[bool, float, str]:
+    """Compare depth channels isolating Blender's >=1e9 background sentinel from foreground."""
+    bg_a = (~np.isfinite(va)) | (np.abs(va) >= 1e9)
+    bg_b = (~np.isfinite(vb)) | (np.abs(vb) >= 1e9)
+    mask_diff = float(np.mean(bg_a != bg_b))
+    if mask_diff > 0.01:
+        return False, mask_diff, f"background mask diff={mask_diff:.4f}"
+    fg = (~bg_a) & (~bg_b)
+    if not np.any(fg):
+        return True, 0.0, "ok"
+    fg_a = va[fg]
+    fg_b = vb[fg]
+    scale = max(1e-3, float(np.percentile(np.abs(fg_a), 99)))
+    rmse = float(np.sqrt(np.mean((fg_a - fg_b) ** 2))) / scale
+    if not math.isfinite(rmse):
+        return False, float("nan"), "NaN rmse"
+    return rmse <= tol, rmse, "ok"
 
 
 def compare_exr(path_a: str, path_b: str, *, is_cycles: bool) -> dict:
@@ -90,6 +130,15 @@ def compare_exr(path_a: str, path_b: str, *, is_cycles: bool) -> dict:
                 "detail": f"exr subimage {sa['subimage']} size {sa['width']}x{sa['height']} vs {sb['width']}x{sb['height']}",
                 "tool_error": False,
             }
+        # Compare data window origin and display window geometry
+        win_a = (sa["x"], sa["y"], sa["full_x"], sa["full_y"], sa["full_width"], sa["full_height"])
+        win_b = (sb["x"], sb["y"], sb["full_x"], sb["full_y"], sb["full_width"], sb["full_height"])
+        if win_a != win_b:
+            return {
+                "ok": False,
+                "detail": f"exr subimage {sa['subimage']} window {win_a} vs {win_b}",
+                "tool_error": False,
+            }
         ca = {name: i for i, name in enumerate(sa["channels"])}
         cb = {name: i for i, name in enumerate(sb["channels"])}
         if set(ca.keys()) != set(cb.keys()):
@@ -110,14 +159,38 @@ def compare_exr(path_a: str, path_b: str, *, is_cycles: bool) -> dict:
                     "detail": f"exr channel {cname}: non-finite mismatch",
                     "tool_error": False,
                 }
-            # Mask out non-finite pixels if both match (e.g., background Z=inf/1e10)
-            va_c = np.where(np.isfinite(va), np.clip(va, -1e6, 1e6), 0.0)
-            vb_c = np.where(np.isfinite(vb), np.clip(vb, -1e6, 1e6), 0.0)
-            if is_cycles:
-                va_c = _block_mean(va_c, 4)
-                vb_c = _block_mean(vb_c, 4)
-            scale = max(1.0, float(np.percentile(np.abs(va_c), 99)))
-            rmse = float(np.sqrt(np.mean((va_c - vb_c) ** 2))) / scale
+            clow = cname.lower()
+            is_depth = ("depth" in clow) or clow.endswith(".z") or (clow == "z")
+            if is_depth:
+                # Separate Blender's 1e10 background sentinel from valid foreground depth
+                d_ok, rmse, d_detail = _compare_depth_channel(va, vb, tol=0.08 if is_cycles else 0.02)
+                if not d_ok and d_detail != "ok":
+                    return {
+                        "ok": False,
+                        "detail": f"exr depth channel {cname}: {d_detail}",
+                        "tool_error": False,
+                    }
+            else:
+                va_full = np.where(np.isfinite(va), np.clip(va, -1e6, 1e6), 0.0)
+                vb_full = np.where(np.isfinite(vb), np.clip(vb, -1e6, 1e6), 0.0)
+                if is_cycles:
+                    va_blk = _block_mean(va_full, 4)
+                    vb_blk = _block_mean(vb_full, 4)
+                    scale_blk = max(1.0, float(np.percentile(np.abs(va_blk), 99)))
+                    rmse = float(np.sqrt(np.mean((va_blk - vb_blk) ** 2))) / scale_blk
+                    scale_full = max(1.0, float(np.percentile(np.abs(va_full), 99)))
+                    full_rmse = float(np.sqrt(np.mean((va_full - vb_full) ** 2))) / scale_full
+                    if not math.isfinite(full_rmse):
+                        return {"ok": False, "detail": f"exr channel {cname}: NaN full rmse", "tool_error": False}
+                    if full_rmse > 0.15:
+                        return {
+                            "ok": False,
+                            "detail": f"exr channel {cname}: full_nrmse={full_rmse:.4f} > 0.1500 (block_nrmse={rmse:.4f})",
+                            "tool_error": False,
+                        }
+                else:
+                    scale = max(1.0, float(np.percentile(np.abs(va_full), 99)))
+                    rmse = float(np.sqrt(np.mean((va_full - vb_full) ** 2))) / scale
             if not math.isfinite(rmse):
                 return {"ok": False, "detail": f"exr channel {cname}: NaN rmse", "tool_error": False}
             if rmse > max_nrmse:

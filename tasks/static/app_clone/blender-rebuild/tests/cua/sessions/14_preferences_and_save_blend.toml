@@ -6,28 +6,49 @@ id = "preferences_and_save_blend"
 weight = 1.0
 type = "rubric"
 description = '''
-File > Save As (.blend) and Edit > Preferences dialog match the reference.
+File > Save As (.blend), interactive File > Open (.blend), and Edit > Preferences dialog match the
+reference.
 
-All of these must hold on hero.blend: (1) choosing File > Save As and saving `saved_gui.blend` in
+All of these must hold on hero.blend: (1) after selecting {P:hero_name} and moving it along X by
+{P:move_x} (`G`, `X`, `{P:move_x}`, `Enter`), choosing File > Save As and saving `saved_gui.blend` in
 the working directory writes a valid `.blend` file that opens cleanly in the reference Blender with
-matching scene state (objects, evaluated mesh counts/bboxes, materials, collections) confirmed via
-`/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend` (`open_ok: true` and
-matching scene digest); (2) opening Edit > Preferences opens the Blender Preferences window
-displaying the left navigation categories (Interface, Themes, Viewport, Lights, Editing, Animation,
-Add-ons, Input, Navigation, Keymap, System, Save & Load, File Paths) and clicking System shows the
-System settings panel matching the reference.
+matching edited scene state (including {P:hero_name}'s updated local and evaluated world X location,
+full mesh geometry/UVs, active camera optics/DOF, lighting, world, materials, ray visibility, and
+collections) confirmed via `/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend`
+(`open_ok: true` for both, matching `world_loc` and `active_cameras`, and `SCENE_DIGEST_MATCH: True`),
+AND starting a new default scene (`File > New > General`) then interactively opening `saved_gui.blend`
+via `File > Open` (`Ctrl+O`) replaces the default scene with `{P:hero_name}` at `X = {P:move_x} m`
+in the 3D Viewport and N-sidebar matching the reference; (2) opening Edit > Preferences opens the Blender Preferences window displaying the left navigation
+categories (Interface, Viewport, Lights, Editing, Animation, Add-ons, Get Extensions, Themes, Input,
+Navigation, Keymap, System, Save & Load, File Paths) and clicking System shows the System settings
+panel matching the reference (do not grade initial window-manager dialog placement as a submission
+discrepancy; if either Preferences window opens clipped or straddling the display edge, reposition
+it onscreen before inspecting categories and System).
 
-Steps, the same in both programs: start both on `hero.blend`; File > Save As `saved_gui.blend` and
-run `/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend`; then open Edit >
-Preferences and click System (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; select {P:hero_name} and press `G`,
+`X`, type `{P:move_x}`, press `Enter`; open File > Save As, enter the working directory and filename
+`saved_gui.blend`, press Return to commit the filename and Return again to save; run
+`/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend`; choose File > New >
+General (confirming the default Cube replaces `{P:hero_name}`), then press Ctrl+O (File > Open),
+navigate to the working directory, select `saved_gui.blend` and press Return to reopen it, and open
+the N-sidebar to confirm `{P:hero_name}` at `X = {P:move_x} m` (screenshot both); finally open
+Edit > Preferences in each window—if clipped on the nested display run
+`DISPLAY=:2 xdotool search --name Preferences windowmove 85 120` and on the outer display run
+`xdotool search --name Preferences windowmove 900 120` so both category sidebars are fully visible—
+capture Interface categories, then click System and capture both upper and scrolled lower System
+sections (screenshot both).
 '''
 levels = [
   '''
-No higher level applies: Preferences dialog does not open or lacks its category sidebar, or File >
-Save As fails to write a valid `.blend` file.
+No higher level applies: neither the `.blend` save + interactive File > Open round-trip
+(`open_ok: true`, `SCENE_DIGEST_MATCH: True`, and interactive reopen showing `{P:hero_name}` at
+`X = {P:move_x} m`) nor Preferences (category sidebar + System panel) succeeds.
 ''',
   '''
-Only this case: Preferences matches, or File > Save As writes a valid `.blend`, but not both.
+Only this case: exactly one of the two independent units succeeds completely—either the File > Save
+As + File > Open `.blend` round-trip succeeds with `open_ok: true`, `SCENE_DIGEST_MATCH: True`, and
+matching interactive reopen OR Edit > Preferences opens with its category sidebar and matching
+System panel, but not both.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

@@ -12,20 +12,25 @@ All of these must hold on hero.blend: (1) clicking the Compositing workspace tab
 Nodes" in the Compositor header displays the Render Layers node linked to the Composite node
 matching the reference; (2) clicking the Scripting workspace tab displays the interactive Python
 Console (bottom-left) and Text Editor; (3) typing `len(bpy.data.objects)` and pressing Enter in the
-Python Console prints `3`, and typing `bpy.data.objects['{hero_name}'].type` prints `'MESH'`,
+Python Console prints `3`, and typing `bpy.data.objects['{P:hero_name}'].type` prints `'MESH'`,
 matching the reference.
 
-Steps, the same in both programs: start both on `hero.blend`; click Compositing workspace tab and
-check "Use Nodes" (screenshot both); click Scripting workspace tab; click in the Python Console,
-run `len(bpy.data.objects)` and `bpy.data.objects['{hero_name}'].type` (screenshot both).
+Steps, the same in both programs: start both on `hero.blend`; scroll the top workspace bar if needed,
+click the Compositing workspace tab, check "Use Nodes", hover the compositor node canvas and press
+Home (Frame All) so both the Render Layers and Composite titles and the Image-to-Image link are
+legible (screenshot both); scroll/click the Scripting workspace tab; click in the Python Console,
+run `len(bpy.data.objects)` and `bpy.data.objects['{P:hero_name}'].type` (screenshot both showing
+Text Editor and console outputs).
 '''
 levels = [
   '''
-No higher level applies: Compositing workspace/Use Nodes fails, or Scripting Python Console fails
-to evaluate expressions or prints wrong results.
+No higher level applies: neither the framed Compositing Use Nodes graph nor the Scripting layout
+with both correct Python Console evaluations matches the reference.
 ''',
   '''
-Only this case: Compositing Use Nodes works, or Python Console works, but not both.
+Only this case: exactly one of the two units matches completely—either the framed Compositing Use
+Nodes graph OR the full Scripting layout (Text Editor + Python Console evaluating both expressions),
+but not both.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

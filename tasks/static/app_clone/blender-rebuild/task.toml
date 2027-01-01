@@ -3,7 +3,7 @@ artifacts = ["/app/rebuild"]
 
 [task]
 name = "abundant/swe-m2_software-engineering_blender-rebuild"
-description = "Rebuild Blender 4.3.2 (CLI, .blend datablock I/O, embedded bpy Python API, BMesh and modifiers, Geometry/Shader/Compositor nodes, animation and physics, Cycles CPU/Workbench/EEVEE Next rendering, VSE, 3D/media I/O, and OpenGL GUI) clean-room from its observable behaviour; graded live against hardened gold across 23 deterministic case families and a 16-session side-by-side CUA GUI rubric."
+description = "Rebuild Blender 4.3.2 (CLI, .blend datablock I/O, embedded bpy Python API, BMesh and modifiers, Geometry/Shader/Compositor nodes, animation and physics, Cycles CPU/Workbench/EEVEE Next rendering, VSE, 3D/media I/O, and OpenGL GUI) clean-room from its observable behaviour; graded live against hardened gold across 23 deterministic case families and a 17-session side-by-side CUA GUI rubric."
 authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
 
 [metadata]

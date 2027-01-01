@@ -6,10 +6,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 # Memory-aware Ninja job cap: 1 job per 2.5 GiB available RAM, capped at nproc.
 mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
-[ "$mem" = max ] && mem=$(awk '/MemAvailable/{print $2*1024}' /proc/meminfo)
-JOBS=$(( mem / 2684354560 ))
+case "$mem" in
+  ''|*[!0-9]*) JOBS=$(awk '/^MemAvailable:/{printf "%.0f\n", int($2/2621440)}' /proc/meminfo 2>/dev/null || echo 1) ;;
+  *) JOBS=$(( mem / 2684354560 )) ;;
+esac
+case "$JOBS" in ''|*[!0-9]*) JOBS=1 ;; esac
 [ "$JOBS" -lt 1 ] && JOBS=1
-NCPU=$(nproc)
+NCPU=$(nproc 2>/dev/null || echo 1)
 [ "$JOBS" -gt "$NCPU" ] && JOBS=$NCPU
 
 BUILD_DIR="$HERE/_build"

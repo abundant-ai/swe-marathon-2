@@ -33,8 +33,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN printf '%s\n' '#!/bin/sh' \
       'm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)' \
-      '[ "$m" = max ] && m=$(awk "/MemAvailable/{print \$2*1024}" /proc/meminfo)' \
-      'j=$(( m / 2684354560 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$(nproc)" ] && j=$(nproc); echo "$j"' \
+      'case "$m" in' \
+      '  ""|*[!0-9]*) j=$(awk "/^MemAvailable:/{print int(\$2/2621440)}" /proc/meminfo 2>/dev/null || echo 1) ;;' \
+      '  *) j=$(( m / 2684354560 )) ;;' \
+      'esac' \
+      'case "$j" in ""|*[!0-9]*) j=1 ;; esac' \
+      'n=$(nproc 2>/dev/null || echo 1)' \
+      '[ "$j" -lt 1 ] && j=1; [ "$j" -gt "$n" ] && j=$n; echo "$j"' \
       > /usr/local/bin/build-jobs && chmod +x /usr/local/bin/build-jobs
 WORKDIR /dl
 COPY gold/ /build/gold/

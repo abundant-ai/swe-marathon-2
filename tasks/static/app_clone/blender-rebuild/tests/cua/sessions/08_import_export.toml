@@ -9,23 +9,36 @@ description = '''
 Importing part.obj and exporting out.obj through the File > Import / File > Export dialogs.
 
 All of these must hold: (1) starting Blender on the default scene, selecting File > Import >
-Wavefront (.obj) and importing `part.obj` adds the Cone and Icosphere meshes visibly in the 3D
-Viewport and Outliner matching the reference; (2) selecting File > Export > Wavefront (.obj) and
-saving `out.obj` produces a valid OBJ file with matching vertex (`v`), face (`f`), triangle counts
-and 3D bounding box verified via `/cua/bin/inspect obj /cua/sub/out.obj /cua/ref/out.obj`.
+Wavefront (.obj) and importing `part.obj` (from `/cua/sub` and `/cua/ref`) using the dialog's
+default import options adds the Cone and Icosphere meshes visibly in the 3D Viewport and in the
+widened Outliner matching the reference; (2) selecting File > Export > Wavefront (.obj) and saving
+`/cua/sub/out.obj` and `/cua/ref/out.obj` using the dialog's default export options (do NOT toggle
+`Selection Only` or other export options to work around a differing default — if the submission
+defaults to exporting only the selected object and drops the default Cube, record that failure as
+exported!) produces valid OBJ files (`"valid": true`, `"invalid_faces": 0`, `"invalid_coords": 0`)
+with matching vertex (`v`), face (`f`), triangle counts, bounding box, and per-object face
+connectivity (`OBJ_GEOMETRY_MATCH: True`) verified via
+`/cua/bin/inspect obj /cua/sub/out.obj /cua/ref/out.obj`.
 
-Steps, the same in both programs: start both with no file argument; File > Import > Wavefront (.obj)
-on `part.obj` (screenshot both); File > Export > Wavefront (.obj) to `out.obj`; run
+Steps, the same in both programs: start both with no file argument; widen the Outliner divider
+(~150 px left) so object names are readable; File > Import > Wavefront (.obj) on `part.obj` in each
+working directory leaving all import options at their defaults (screenshot both after dialogs close
+showing Cone and Icosphere in viewport and Outliner); File > Export > Wavefront (.obj) to `out.obj`
+in each working directory leaving all export options at their defaults (do NOT modify `Selection Only`
+or re-export to fix a missing object); run
 `/cua/bin/inspect obj /cua/sub/out.obj /cua/ref/out.obj`.
 '''
 levels = [
   '''
-No higher level applies: OBJ import dialog or mesh display fails, or exported `out.obj` is missing
-or differs substantially in geometry.
+No higher level applies: OBJ import dialog or mesh display fails, default export options drop scene
+objects (such as `Selection Only` enabled by default omitting the Cube), or exported `out.obj` is
+missing, invalid, or differs in geometry/connectivity (`OBJ_GEOMETRY_MATCH: False`).
 ''',
   '''
-Only this case: import displays the meshes cleanly in the viewport, but the exported OBJ file has
-a minor count or formatting discrepancy.
+Only this case: import displays all meshes cleanly in both the viewport and widened Outliner, and
+the exported OBJ preserves identical mesh topology and connectivity (`OBJ_GEOMETRY_MATCH: True`,
+equal `used_v`, `"valid": true`), with only a benign extra unused vertex (`v` differs while
+`used_v` matches) or minor formatting discrepancy.
 ''',
   '''
 Every condition holds for the submission and matches the reference.

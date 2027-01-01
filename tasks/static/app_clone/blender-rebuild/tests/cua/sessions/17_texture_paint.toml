@@ -1,0 +1,43 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "texture_paint_workspace_and_stroke"
+weight = 1.0
+type = "rubric"
+description = '''
+Texture Paint workspace displays the textured Cube and `PaintTex` Image Editor, activates the
+embedded dark `PaintDraw` local brush asset, and paints a visible dark stroke onto both views
+matching the reference.
+
+All of these must hold on `paint.blend`: (1) scrolling the top workspace bar (or pressing
+Ctrl+PageDown) and clicking the Texture Paint workspace tab opens the Texture Paint workspace with
+the Image Editor showing `PaintTex` on the left, the 3D Viewport in Texture Paint mode showing the
+light-textured shaded Cube on the right, and the bottom Brush Asset Shelf containing the `PaintDraw`
+brush tile (icon-only until hovered or selected), matching the reference; (2) clicking the
+`PaintDraw` tile in the bottom Brush Asset Shelf activates the dark paint brush (showing `PaintDraw`
+and the dark swatch in the header), and dragging a left-mouse stroke across the broad front Cube
+face in the 3D Viewport (`/cua/bin/drag X1 Y1 X2 Y2 1`) paints a clear dark contrasting stroke
+visible on BOTH the Cube surface in the 3D Viewport AND the `PaintTex` image in the left Image
+Editor compared to the pre-stroke screenshot, matching the reference.
+
+Steps, the same in both programs: start both on `paint.blend`; scroll the workspace bar and click
+Texture Paint (screenshot both showing the unpainted Cube, `PaintTex`, and the bottom Brush Asset
+Shelf); click the `PaintDraw` tile in the Asset Shelf in both 3D Viewports (confirming `PaintDraw`
+is active before dragging), then drag an identical left-mouse stroke across the Cube face using
+`/cua/bin/drag X1 Y1 X2 Y2 1` (screenshot both showing the dark painted stroke on the 3D Cube and on
+`PaintTex` in the Image Editor).
+'''
+levels = [
+  '''
+No higher level applies: Texture Paint workspace does not open, `PaintTex` is missing, or dragging
+the brush across the Cube leaves no visible paint stroke on the mesh and image.
+''',
+  '''
+Only this case: Texture Paint workspace opens cleanly and shows `PaintTex`, but the painted stroke
+updates only one view or differs noticeably in appearance from the reference.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]
