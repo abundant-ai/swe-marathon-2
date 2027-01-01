@@ -165,6 +165,8 @@ def _mask_volatile_scalar(k: str, v: Any) -> tuple[bool, Any]:
     if isinstance(v, bool):
         return False, v
     if k in _VOLATILE_NUM_KEYS or k.endswith("_ms"):
+        if v is None:
+            return True, _VOL_NUM
         if isinstance(v, (int, float)):
             try:
                 fv = float(v)

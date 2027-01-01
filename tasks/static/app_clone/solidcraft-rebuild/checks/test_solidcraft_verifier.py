@@ -1630,3 +1630,10 @@ def test_round18_audit_and_coverage_fixes(tmp_path: Path) -> None:
     assert compare_json(kc_a, kc_b)
     assert not compare_json(kc_a, kc_bad_val)
     assert not compare_json(kc_a, kc_bad_key)
+
+    # 7) Cached vs re-evaluated .sc timeline entries: ms=null matches finite non-negative ms float (rejects negative/string)
+    tl_cached = json.dumps({"timeline": [{"id": 1, "name": "Box1", "ms": None, "error": None}]})
+    tl_reeval = json.dumps({"timeline": [{"id": 1, "name": "Box1", "ms": 1.939625, "error": None}]})
+    tl_bad = json.dumps({"timeline": [{"id": 1, "name": "Box1", "ms": -1.0, "error": None}]})
+    assert compare_json(tl_cached, tl_reeval)
+    assert not compare_json(tl_cached, tl_bad)
