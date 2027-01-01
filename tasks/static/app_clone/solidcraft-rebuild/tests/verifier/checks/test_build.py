@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import stat
 import subprocess
-import threading
+import time
 from pathlib import Path
 
 from ..contracts import CheckResult, VerificationContext
@@ -103,39 +104,94 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                 )
                 written = 0
                 truncated = False
-                timed_out = [False]
-
-                def _kill_timeout() -> None:
-                    timed_out[0] = True
+                timed_out = False
+                deadline = time.monotonic() + float(context.build_timeout)
+                assert proc.stdout is not None
+                fd = proc.stdout.fileno()
+                os.set_blocking(fd, False)
+                rc = -1
+                try:
+                    eof = False
+                    while not eof:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0.0:
+                            timed_out = True
+                            break
+                        wait_s = min(0.2, rem)
+                        rlist, _, _ = select.select([fd], [], [], wait_s)
+                        if rlist:
+                            try:
+                                chunk = os.read(fd, 65536)
+                            except BlockingIOError:
+                                continue
+                            except OSError:
+                                break
+                            if not chunk:
+                                eof = True
+                                break
+                            if written < MAX_BUILD_LOG:
+                                take = chunk[: MAX_BUILD_LOG - written]
+                                log.write(take)
+                                written += len(take)
+                            elif not truncated:
+                                log.write(b"\n[build.log truncated at 16 MiB]\n")
+                                truncated = True
+                        elif proc.poll() is not None:
+                            # Launcher exited while a descendant still holds stdout open: drain briefly, then enforce deadline.
+                            grace_end = min(deadline, time.monotonic() + 0.2)
+                            while time.monotonic() < grace_end:
+                                rl, _, _ = select.select([fd], [], [], max(0.0, grace_end - time.monotonic()))
+                                if not rl:
+                                    break
+                                try:
+                                    chunk = os.read(fd, 65536)
+                                except (BlockingIOError, OSError):
+                                    break
+                                if not chunk:
+                                    eof = True
+                                    break
+                                if written < MAX_BUILD_LOG:
+                                    take = chunk[: MAX_BUILD_LOG - written]
+                                    log.write(take)
+                                    written += len(take)
+                                elif not truncated:
+                                    log.write(b"\n[build.log truncated at 16 MiB]\n")
+                                    truncated = True
+                            break
+                    if timed_out:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        kill_user(uid)
+                    else:
+                        rem = max(0.0, deadline - time.monotonic())
+                        try:
+                            rc = proc.wait(timeout=rem)
+                        except subprocess.TimeoutExpired:
+                            timed_out = True
+                            try:
+                                proc.kill()
+                            except OSError:
+                                pass
+                            kill_user(uid)
+                            rc = -1
+                finally:
                     try:
-                        proc.kill()
+                        proc.stdout.close()
                     except OSError:
                         pass
-
-                timer = threading.Timer(context.build_timeout, _kill_timeout)
-                timer.start()
-                assert proc.stdout is not None
-                try:
-                    while True:
-                        chunk = proc.stdout.read(65536)
-                        if not chunk:
-                            break
-                        if written < MAX_BUILD_LOG:
-                            take = chunk[: MAX_BUILD_LOG - written]
-                            log.write(take)
-                            written += len(take)
-                        elif not truncated:
-                            log.write(b"\n[build.log truncated at 16 MiB]\n")
-                            truncated = True
-                    rc = proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-                    timed_out[0] = True
-                    rc = -1
-                finally:
-                    timer.cancel()
-                if timed_out[0]:
+                    if proc.poll() is None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        kill_user(uid)
+                    try:
+                        proc.wait(timeout=2)
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
+                if timed_out:
                     ok, why = False, "compile.sh timed out"
                 else:
                     ok, why = rc == 0, f"compile.sh exit {rc}"

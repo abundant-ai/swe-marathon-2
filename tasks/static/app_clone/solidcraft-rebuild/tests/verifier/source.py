@@ -13,8 +13,10 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import select
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -187,27 +189,84 @@ def elf_files(root: Path) -> list[Path]:
     return out
 
 
+MAX_INSPECT_BYTES = 64 * 1024 * 1024
+
+
 def _inspect(args: list[str], *, allow_no_symbols: bool = False) -> str:
     who = {"user": INSPECT_UID, "group": INSPECT_UID, "extra_groups": []} if os.geteuid() == 0 else {}
+    proc = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        cwd="/",
+        start_new_session=True,
+        **who,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    out_fd, err_fd = proc.stdout.fileno(), proc.stderr.fileno()
+    os.set_blocking(out_fd, False)
+    os.set_blocking(err_fd, False)
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    out_n = 0
+    err_n = 0
+    open_fds = {out_fd, err_fd}
+    deadline = time.monotonic() + 300.0
     try:
-        r = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=300,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-            cwd="/",
-            check=False,
-            **who,
-        )
-    except subprocess.TimeoutExpired:
-        raise Uninspectable(f"{args[0]} timed out on {_safe_str(args[-1])}") from None
-    if r.returncode != 0:
-        if allow_no_symbols and "no symbols" in r.stderr.lower():
+        while open_fds:
+            rem = deadline - time.monotonic()
+            if rem <= 0.0:
+                raise Uninspectable(f"{args[0]} timed out on {_safe_str(args[-1])}")
+            ready, _, _ = select.select(list(open_fds), [], [], min(0.25, rem))
+            for fd in ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    open_fds.discard(fd)
+                    continue
+                if fd == out_fd:
+                    out_n += len(chunk)
+                    if out_n > MAX_INSPECT_BYTES:
+                        raise Uninspectable(f"{args[0]} output exceeded {MAX_INSPECT_BYTES} bytes on {_safe_str(args[-1])}")
+                    out_chunks.append(chunk)
+                else:
+                    if err_n < 65536:
+                        take = chunk[: 65536 - err_n]
+                        err_chunks.append(take)
+                        err_n += len(take)
+        rem = max(0.05, deadline - time.monotonic())
+        try:
+            rc = proc.wait(timeout=rem)
+        except subprocess.TimeoutExpired:
+            raise Uninspectable(f"{args[0]} timed out on {_safe_str(args[-1])}") from None
+    except BaseException:
+        try:
+            os.killpg(proc.pid, 9)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        raise
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+    stderr_txt = b"".join(err_chunks).decode("utf-8", errors="replace")
+    if rc != 0:
+        if allow_no_symbols and "no symbols" in stderr_txt.lower():
             return ""
-        raise Uninspectable(f"{args[0]} failed on {_safe_str(args[-1])}: {r.stderr.strip()[:200]}")
-    return r.stdout
+        raise Uninspectable(f"{args[0]} failed on {_safe_str(args[-1])}: {stderr_txt.strip()[:200]}")
+    return b"".join(out_chunks).decode("utf-8", errors="replace")
 
 
 def check_binaries(root: Path, programs: list[Path]) -> str | None:

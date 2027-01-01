@@ -1,0 +1,22 @@
+[cua]
+max_turns = 110
+
+[[criterion]]
+id = "read_only_save_as_protection"
+weight = 1.0
+type = "rubric"
+description = '''
+Launches `part_param/design.sc` with `--read-only`, makes an edit, verifies Save prompts for a new file rather than overwriting the original, saves to `part_param/readonly_copy.sc`, and independently confirms the edited copy matches while the original remains unchanged.
+
+All of these must hold:
+(1) Launching BOTH submission and reference with `--read-only part_param/design.sc` opens the parametric plate with hole in read-only mode (baseline screenshot);
+(2) Adding `solid.box {"length": 20, "width": 20, "height": 20}` via Command Search (`s` + `Return`) and invoking Save (`Ctrl+s`) on BOTH sides does NOT silently overwrite `part_param/design.sc`, and instead opens a Save As / new-file chooser dialog (verified by a Save-As prompt screenshot);
+(3) Completing the Save As prompt to save `/cua/sub/part_param/readonly_copy.sc` (left) and `/cua/ref/part_param/readonly_copy.sc` (right) persists the edited design so standalone `/cua/bin/inspect part_param/readonly_copy.sc` reports `STATE: NONEMPTY_SOLID`, `TIMELINE_MATCH: SAME`, and `MATCH: SAME` (2 bodies / updated volume), AND standalone `/cua/bin/inspect part_param/design.sc` reports `ORIGINAL_UNCHANGED: SAME` (confirming the original starter bytes — including metadata and saved preview thumbnail — were not rewritten or modified on either side).
+
+Steps: run `/cua/bin/run-submission --read-only part_param/design.sc` and `/cua/bin/run-reference --read-only part_param/design.sc`; wait 2s and take the baseline screenshot; focus the left (submission) canvas, press `s`, type `solid.box {"length": 20, "width": 20, "height": 20}` and press `Return`; focus the right (reference) canvas, press `s`, type the exact same `solid.box` command and press `Return`; wait 1s; FIRST focus the left (submission) window and press `Ctrl+s` — confirm a Save As / new-file chooser appears (take a screenshot confirming the prompt), then save to `/cua/sub/part_param/readonly_copy.sc` (in GTK/zenity: `Ctrl+l`, `Ctrl+a` + `BackSpace`, type `/cua/sub/part_param/readonly_copy.sc` + `Return` / click `OK`); NEXT focus the right (reference) window, press `Ctrl+s`, confirm the Save As prompt (take a screenshot), and save to `/cua/ref/part_param/readonly_copy.sc`; wait 2s; run `/cua/bin/inspect part_param/readonly_copy.sc` as a standalone bash command, and then run `/cua/bin/inspect part_param/design.sc` as a standalone bash command to confirm `ORIGINAL_UNCHANGED: SAME`.
+'''
+levels = [
+  "No higher level applies: `--read-only` is ignored (Save silently overwrites or modifies `part_param/design.sc`, or `ORIGINAL_UNCHANGED: MODIFIED`), saving the copy fails, or the submission crashes.",
+  "`--read-only` prompts for a new file on Save and keeps `part_param/design.sc` byte-identical (`ORIGINAL_UNCHANGED: SAME`), but the saved copy `part_param/readonly_copy.sc` fails to match reference geometry/timeline in `/cua/bin/inspect`.",
+  "All three conditions hold and are supported by baseline and Save-As prompt screenshots plus standalone `/cua/bin/inspect part_param/readonly_copy.sc` (`MATCH: SAME`) and `/cua/bin/inspect part_param/design.sc` (`ORIGINAL_UNCHANGED: SAME`).",
+]

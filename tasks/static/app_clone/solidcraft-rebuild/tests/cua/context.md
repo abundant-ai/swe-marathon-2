@@ -5,8 +5,8 @@ You are testing two SolidCraft desktop applications side by side on a `1920x1000
 - **REFERENCE (right half, x = 960..1920)** running stock SolidCraft 0.77.0 (`/cua/ref/...`).
 
 ## Helper Commands
-- Launch submission: `/cua/bin/run-submission <rel_file_or_args>` (e.g. `--sample` or `part_param/design.sc`)
-- Launch reference: `/cua/bin/run-reference <rel_file_or_args>` (e.g. `--sample` or `part_param/design.sc`)
+- Launch submission: `/cua/bin/run-submission [flags_or_rel_file...]` (bare for Start screen, `--sample`, `part_param/design.sc`, `--view render part_param/design.sc`, or `--read-only part_param/design.sc`)
+- Launch reference: `/cua/bin/run-reference [flags_or_rel_file...]` (exact same arguments as submission)
 - Orderly quit both (for restart/persistence tests): `/cua/bin/quit-all`
 - Force-stop both (cleanup): `/cua/bin/stop-all`
 - Drag mouse smoothly: `/cua/bin/drag X1 Y1 X2 Y2 [BUTTON]`

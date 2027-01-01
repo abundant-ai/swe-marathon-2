@@ -25,21 +25,157 @@ import os
 import queue
 import re
 import secrets
+import select
 import shutil
+import signal
 import stat
 import statistics
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from .compare import compare_output_file, extract_urdf_mesh_refs
+from .compare import _ensure_private_cmp_root, compare_output_file, extract_urdf_mesh_refs
 from .contracts import EvaluationError, VerificationContext
 from .harness import NETNS, kill_user, netns_works, reset_shared_paths, setarch_prefix
 
+_ORIG_COMPARE_OUTPUT_FILE = compare_output_file
+
+
+class _CompareWorker:
+    """Persistent interruptible child process for deadline-bounded `compare_output_file` calls."""
+
+    def __init__(self, tests_root: Path) -> None:
+        self._tests_root = tests_root
+        self._proc: subprocess.Popen[str] | None = None
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def _spawn(self) -> subprocess.Popen[str]:
+        env = dict(os.environ)
+        prev_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{self._tests_root}:{prev_pp}" if prev_pp else str(self._tests_root)
+        return subprocess.Popen(
+            [sys.executable, "-u", "-m", "verifier._cmp_worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            env=env,
+            start_new_session=True,
+        )
+
+    def kill(self) -> None:
+        with self._lock:
+            p = self._proc
+            self._proc = None
+        if p is not None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+            try:
+                p.wait(timeout=2.0)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            p = self._proc
+            self._proc = None
+        if p is not None:
+            try:
+                if p.stdin:
+                    p.stdin.close()
+                p.wait(timeout=1.0)
+            except (subprocess.TimeoutExpired, OSError):
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    p.wait(timeout=1.0)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
+
+    def compare(
+        self,
+        rel: str,
+        ref_path: Path,
+        sub_path: Path,
+        gold_cli: Path,
+        ref_prefixes: tuple[str, ...],
+        sub_prefixes: tuple[str, ...],
+        *,
+        is_gui: bool,
+        allow_errors: bool,
+        deadline: float,
+    ) -> tuple[bool, str]:
+        rem = deadline - time.monotonic()
+        if rem <= 0.0:
+            return False, "grade_budget_exhausted"
+        if compare_output_file is not _ORIG_COMPARE_OUTPUT_FILE:
+            return compare_output_file(
+                rel, ref_path, sub_path, gold_cli, ref_prefixes, sub_prefixes,
+                is_gui=is_gui, allow_errors=allow_errors, deadline=deadline,
+            )
+        with self._lock:
+            if self._closed:
+                return False, "grade_budget_exhausted"
+            if self._proc is None or self._proc.poll() is not None:
+                self._proc = self._spawn()
+            proc = self._proc
+        assert proc.stdin is not None and proc.stdout is not None
+        payload = json.dumps({
+            "rel": rel,
+            "ref_path": str(ref_path),
+            "sub_path": str(sub_path),
+            "gold_cli": str(gold_cli),
+            "ref_prefixes": list(ref_prefixes),
+            "sub_prefixes": list(sub_prefixes),
+            "is_gui": is_gui,
+            "allow_errors": allow_errors,
+            "rem_s": rem,
+        })
+        try:
+            proc.stdin.write(payload + "\n")
+            proc.stdin.flush()
+        except OSError:
+            self.kill()
+            return False, "grade_budget_exhausted" if time.monotonic() >= deadline else "cmp_worker_write_error"
+        fd = proc.stdout.fileno()
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0.0:
+                self.kill()
+                return False, "grade_budget_exhausted"
+            rdy, _, _ = select.select([fd], [], [], min(0.2, rem))
+            if rdy:
+                ln = proc.stdout.readline()
+                if not ln:
+                    self.kill()
+                    return False, "grade_budget_exhausted" if time.monotonic() >= deadline else "cmp_worker_eof"
+                try:
+                    resp = json.loads(ln)
+                    return bool(resp.get("ok")), str(resp.get("why", ""))
+                except json.JSONDecodeError:
+                    self.kill()
+                    return False, "cmp_worker_bad_json"
+            if proc.poll() is not None:
+                self.kill()
+                return False, "grade_budget_exhausted" if time.monotonic() >= deadline else "cmp_worker_exited"
+
 SUB_WORKER_UIDS = (10001, 10003, 10004, 10005)
+WM_UID = 10002  # Dedicated unprivileged UID for Xvfb's Openbox WM (distinct from all SUB_WORKER_UIDS)
 MAX_STAGE_BYTES = 64 * 1024 * 1024
 CASE_TIMEOUT_S = 240
+PER_COMPARE_TIMEOUT_S = 60.0
 PERF_REPEATS = 3
 _ASSET_REF_RE = re.compile(r"\{ASSETS_DIR\}/([A-Za-z0-9_./+-]+)")
 
@@ -251,22 +387,30 @@ def _stage_case_inputs(
 
 
 class _IsolatedXvfb:
-    """Per-invocation private authenticated Xvfb + openbox session (never shared across runs)."""
+    """Per-invocation private authenticated Xvfb + openbox session (never shared across runs).
+
+    For submission runs (`uid is not None`), Openbox runs under a dedicated unprivileged `WM_UID`
+    (distinct from every `SUB_WORKER_UIDS` worker) with its own `0600` Xauthority cookie and process
+    group, so candidate UID cleanup (`kill_user(sub_uid)`) and candidate processes never kill Openbox.
+    """
 
     def __init__(self, display_num: int, auth_dir: Path, uid: int | None) -> None:
         self.display = f":{display_num}"
         self.auth_dir = auth_dir
         self.uid = uid
         self.auth_file = auth_dir / f"Xauthority.{display_num}"
+        self.ob_home = auth_dir / f"wm.{display_num}"
+        self.ob_auth_file = self.ob_home / f"Xauthority.{display_num}"
         self.xvfb: subprocess.Popen[bytes] | None = None
         self.ob: subprocess.Popen[bytes] | None = None
 
     def __enter__(self) -> tuple[str, str]:
-        self.auth_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.geteuid() == 0:
-            owner = self.uid if self.uid is not None else 0
-            os.chown(self.auth_dir, owner, owner)
-            os.chmod(self.auth_dir, 0o700)
+        self.auth_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+        is_root = os.geteuid() == 0
+        ob_uid: int | None = WM_UID if (is_root and self.uid is not None) else None
+        if is_root:
+            os.chown(self.auth_dir, 0, 0)
+            os.chmod(self.auth_dir, 0o755 if self.uid is not None else 0o700)
         self.auth_file.unlink(missing_ok=True)
         self.auth_file.touch(mode=0o600)
         cookie = secrets.token_hex(16)
@@ -276,10 +420,20 @@ class _IsolatedXvfb:
         )
         if r.returncode != 0:
             raise EvaluationError(f"xauth failed for {self.display}: {r.stderr.strip()}")
-        if os.geteuid() == 0:
+        if is_root:
             owner = self.uid if self.uid is not None else 0
             os.chown(self.auth_file, owner, owner)
             os.chmod(self.auth_file, 0o600)
+
+        self.ob_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.ob_auth_file.unlink(missing_ok=True)
+        shutil.copyfile(self.auth_file, self.ob_auth_file)
+        if is_root:
+            wm_owner = ob_uid if ob_uid is not None else 0
+            os.chown(self.ob_home, wm_owner, wm_owner)
+            os.chmod(self.ob_home, 0o700)
+            os.chown(self.ob_auth_file, wm_owner, wm_owner)
+            os.chmod(self.ob_auth_file, 0o600)
 
         self.xvfb = subprocess.Popen(
             [
@@ -288,6 +442,7 @@ class _IsolatedXvfb:
                 "+extension", "GLX", "+render", "-nolisten", "tcp",
             ],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
         )
         sock = Path(f"/tmp/.X11-unix/X{self.display[1:]}")
         for _ in range(40):
@@ -296,41 +451,232 @@ class _IsolatedXvfb:
             time.sleep(0.1)
         if self.xvfb.poll() is not None or not sock.is_socket():
             raise EvaluationError(f"Xvfb {self.display} failed to start")
-        if os.geteuid() == 0 and self.uid is None:
+        if is_root and self.uid is None:
             os.chmod(sock, 0o600)
 
         ob_env = {
             "PATH": "/usr/bin:/bin",
             "DISPLAY": self.display,
-            "XAUTHORITY": str(self.auth_file),
-            "HOME": str(self.auth_dir),
+            "XAUTHORITY": str(self.ob_auth_file),
+            "HOME": str(self.ob_home),
         }
         who: dict[str, Any] = (
-            {"user": self.uid, "group": self.uid, "extra_groups": []}
-            if (self.uid is not None and os.geteuid() == 0)
+            {"user": ob_uid, "group": ob_uid, "extra_groups": []}
+            if ob_uid is not None
             else {}
         )
         self.ob = subprocess.Popen(
-            ["openbox"], env=ob_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **who,
+            ["openbox"],
+            env=ob_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            **who,
         )
-        time.sleep(0.4)
+        # Wait until Openbox registers _NET_SUPPORTING_WM_CHECK on the root window (up to 3s).
+        wm_ready = False
+        for _ in range(30):
+            if self.ob.poll() is not None:
+                break
+            xp = subprocess.run(
+                ["xprop", "-display", self.display, "-root", "_NET_SUPPORTING_WM_CHECK"],
+                env=ob_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if xp.returncode == 0 and "0x" in xp.stdout:
+                wm_ready = True
+                break
+            time.sleep(0.1)
+        if not wm_ready:
+            time.sleep(0.2)
         return self.display, str(self.auth_file)
 
     def __exit__(self, *_: object) -> None:
         for proc in (self.ob, self.xvfb):
             if proc is not None:
                 try:
-                    proc.terminate()
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except OSError:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                try:
                     proc.wait(timeout=5)
                 except (OSError, subprocess.TimeoutExpired):
                     try:
-                        proc.kill()
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                    try:
                         proc.wait(timeout=5)
                     except (OSError, subprocess.TimeoutExpired):
                         pass
         self.auth_file.unlink(missing_ok=True)
+        shutil.rmtree(self.ob_home, ignore_errors=True)
         Path(f"/tmp/.X{self.display[1:]}-lock").unlink(missing_ok=True)
         Path(f"/tmp/.X11-unix/X{self.display[1:]}").unlink(missing_ok=True)
+
+
+MAX_STREAM_BYTES = 32 * 1024 * 1024  # 32 MiB per stdout/stderr stream (fits 14.6 MB commands --schemas, stops runaway dumps)
+
+
+def _run_bounded_proc(
+    cmd: list[str],
+    *,
+    env: dict[str, str],
+    who: dict[str, Any],
+    timeout_s: float,
+    stdin_bytes: bytes | None = None,
+    stdout_path: Path | None = None,
+    stderr_path: Path | None = None,
+    max_bytes: int = MAX_STREAM_BYTES,
+) -> tuple[int, bool, bool, bytes, bytes]:
+    """Execute cmd with nonblocking bounded stdout/stderr capture (spooling directly to disk when paths given).
+
+    Returns (rc, timed_out, overflowed, stdout_bytes, stderr_bytes). When stdout_path/stderr_path are given,
+    bytes are spooled directly to disk in 64 KiB chunks so memory stays O(64 KiB) even under tight RLIMIT_AS.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        start_new_session=True,
+        **who,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    out_fd, err_fd = proc.stdout.fileno(), proc.stderr.fileno()
+    os.set_blocking(out_fd, False)
+    os.set_blocking(err_fd, False)
+    in_fd: int | None = None
+    in_view = memoryview(stdin_bytes) if stdin_bytes is not None else None
+    in_off = 0
+    if proc.stdin is not None:
+        in_fd = proc.stdin.fileno()
+        os.set_blocking(in_fd, False)
+
+    out_fh = stdout_path.open("wb") if stdout_path is not None else None
+    err_fh = stderr_path.open("wb") if stderr_path is not None else None
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    out_n = 0
+    err_n = 0
+    read_fds = {out_fd, err_fd}
+    timed_out = False
+    overflowed = False
+    rc = -1
+    end_t = time.monotonic() + max(0.01, timeout_s)
+
+    def _kill_proc() -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    try:
+        while read_fds or in_fd is not None:
+            rem = end_t - time.monotonic()
+            if rem <= 0.0:
+                timed_out = True
+                _kill_proc()
+                break
+            w_list = [in_fd] if in_fd is not None else []
+            r_ready, w_ready, _ = select.select(list(read_fds), w_list, [], min(0.1, rem))
+            if in_fd is not None and in_fd in w_ready and in_view is not None:
+                if in_off < len(in_view):
+                    try:
+                        nw = os.write(in_fd, in_view[in_off : in_off + 65536])
+                        in_off += nw
+                    except (BrokenPipeError, OSError):
+                        in_off = len(in_view)
+                if in_off >= len(in_view):
+                    try:
+                        assert proc.stdin is not None
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                    in_fd = None
+            for fd in r_ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    read_fds.discard(fd)
+                    continue
+                if fd == out_fd:
+                    if out_n + len(chunk) > max_bytes:
+                        overflowed = True
+                        _kill_proc()
+                        break
+                    out_n += len(chunk)
+                    if out_fh is not None:
+                        out_fh.write(chunk)
+                    else:
+                        out_chunks.append(chunk)
+                else:
+                    if err_n + len(chunk) > max_bytes:
+                        overflowed = True
+                        _kill_proc()
+                        break
+                    err_n += len(chunk)
+                    if err_fh is not None:
+                        err_fh.write(chunk)
+                    else:
+                        err_chunks.append(chunk)
+            if overflowed:
+                break
+        if timed_out:
+            rc = 124
+            if err_fh is not None:
+                err_fh.write(b"\nTIMEOUT\n")
+            else:
+                err_chunks.append(b"\nTIMEOUT\n")
+        elif overflowed:
+            rc = 125
+            msg = f"\nOUTPUT_LIMIT_EXCEEDED ({max_bytes} bytes)\n".encode()
+            if err_fh is not None:
+                err_fh.write(msg)
+            else:
+                err_chunks.append(msg)
+        else:
+            rem = max(0.05, end_t - time.monotonic())
+            try:
+                rc = proc.wait(timeout=rem)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                rc = 124
+                _kill_proc()
+                if err_fh is not None:
+                    err_fh.write(b"\nTIMEOUT\n")
+                else:
+                    err_chunks.append(b"\nTIMEOUT\n")
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        if out_fh is not None:
+            out_fh.close()
+        if err_fh is not None:
+            err_fh.close()
+    return rc, timed_out, overflowed, b"".join(out_chunks), b"".join(err_chunks)
 
 
 def _run_case_once(
@@ -344,8 +690,20 @@ def _run_case_once(
     display: str | None,
     xauthority: str | None,
     arch_wrap: list[str],
+    deadline: float | None = None,
+    stdout_path: Path | None = None,
+    stderr_path: Path | None = None,
 ) -> tuple[int, bool, float, bytes, bytes]:
     """Execute one case under either root (gold) or an isolated worker UID (submission)."""
+    if deadline is not None and time.monotonic() >= deadline:
+        if stdout_path is not None:
+            stdout_path.write_bytes(b"")
+        if stderr_path is not None:
+            stderr_path.write_bytes(b"GRADE_BUDGET_EXHAUSTED\n")
+        return 124, True, 0.0, b"", b"GRADE_BUDGET_EXHAUSTED\n"
+    # Stop and verify termination of any prior descendants for uid BEFORE mutating or chowning work_dir.
+    if uid is not None:
+        kill_user(uid)
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -407,44 +765,55 @@ def _run_case_once(
     stdout = b""
     stderr = b""
     rc = -1
+    eff_timeout = float(CASE_TIMEOUT_S)
+    if deadline is not None:
+        rem = deadline - time.monotonic()
+        if rem <= 0.0:
+            if stdout_path is not None:
+                stdout_path.write_bytes(b"")
+            if stderr_path is not None:
+                stderr_path.write_bytes(b"GRADE_BUDGET_EXHAUSTED\n")
+            return 124, True, 0.0, b"", b"GRADE_BUDGET_EXHAUSTED\n"
+        eff_timeout = min(eff_timeout, rem)
     try:
         if kind in ("cli", "perf"):
             args = [_expand(a, run_case_dir, work_dir, assets_dir) for a in spec["args"]]
             stdin_text = spec.get("stdin")
             stdin_bytes = stdin_text.encode("utf-8") if isinstance(stdin_text, str) else None
-            p = subprocess.run(
+            rc, timed_out, _ovf, stdout, stderr = _run_bounded_proc(
                 [*prefix, str(cli_bin), *args],
-                input=stdin_bytes,
-                capture_output=True,
                 env=env,
-                timeout=CASE_TIMEOUT_S,
-                check=False,
-                **who,
+                who=who,
+                timeout_s=eff_timeout,
+                stdin_bytes=stdin_bytes,
+                stdout_path=stdout_path,
+                stderr_path=stderr_path,
             )
-            rc, stdout, stderr = p.returncode, p.stdout, p.stderr
         elif kind in ("shell", "gui"):
             script = _expand(spec["script"], run_case_dir, work_dir, assets_dir)
-            p = subprocess.run(
+            rc, timed_out, _ovf, stdout, stderr = _run_bounded_proc(
                 [*prefix, "bash", "-c", script],
-                capture_output=True,
                 env=env,
-                timeout=CASE_TIMEOUT_S,
-                check=False,
-                **who,
+                who=who,
+                timeout_s=eff_timeout,
+                stdout_path=stdout_path,
+                stderr_path=stderr_path,
             )
-            rc, stdout, stderr = p.returncode, p.stdout, p.stderr
         else:
             raise EvaluationError(f"unsupported case kind: {kind}")
-    except subprocess.TimeoutExpired as exc:
-        timed_out = True
-        rc = 124
-        stdout = exc.stdout or b""
-        stderr = (exc.stderr or b"") + b"\nTIMEOUT\n"
     except OSError as exc:
         if uid is None:
             raise EvaluationError(f"gold launch failed: {exc}") from exc
         rc = 127
         stderr = f"candidate launch error: {exc}\n".encode()
+        if stdout_path is not None:
+            stdout_path.write_bytes(b"")
+        if stderr_path is not None:
+            stderr_path.write_bytes(stderr)
+    finally:
+        # Always reap any background descendants before returning control or touching work_dir again.
+        if uid is not None:
+            kill_user(uid)
 
     dt = round(time.monotonic() - t0, 3)
     return rc, timed_out, dt, stdout, stderr
@@ -462,14 +831,16 @@ def _run_with_evidence(
     display: str | None,
     xauthority: str | None,
     arch_wrap: list[str],
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     ev_dir.mkdir(parents=True, exist_ok=True)
-    rc, timed_out, dt, stdout, stderr = _run_case_once(
+    out_p = ev_dir / "stdout.txt"
+    err_p = ev_dir / "stderr.txt"
+    rc, timed_out, dt, _stdout, _stderr = _run_case_once(
         spec, case_dir, work_dir, assets_dir, bin_dir,
-        uid=uid, display=display, xauthority=xauthority, arch_wrap=arch_wrap,
+        uid=uid, display=display, xauthority=xauthority, arch_wrap=arch_wrap, deadline=deadline,
+        stdout_path=out_p, stderr_path=err_p,
     )
-    (ev_dir / "stdout.txt").write_bytes(stdout)
-    (ev_dir / "stderr.txt").write_bytes(stderr)
     staged: dict[str, Path] = {}
     stage_errors: dict[str, str] = {}
     for rel in spec.get("outputs", []):
@@ -520,6 +891,19 @@ def _verify_export_byte_reports(staged: dict[str, Path]) -> tuple[bool, str]:
                     actual = matched.stat().st_size
                     if not isinstance(raw_bytes, int) or isinstance(raw_bytes, bool) or raw_bytes != actual:
                         return f"reported bytes={raw_bytes!r} != actual {actual} for {matched.name}"
+            if (
+                node.get("type") == "text"
+                and isinstance(node.get("text"), str)
+                and node["text"].lstrip().startswith(("{", "["))
+            ):
+                try:
+                    nested_json = json.loads(node["text"])
+                except (json.JSONDecodeError, ValueError, RecursionError):
+                    nested_json = None
+                if nested_json is not None:
+                    err = _walk(nested_json)
+                    if err is not None:
+                        return err
             for v in node.values():
                 err = _walk(v)
                 if err is not None:
@@ -532,18 +916,37 @@ def _verify_export_byte_reports(staged: dict[str, Path]) -> tuple[bool, str]:
         return None
 
     for rel, p in staged.items():
-        if Path(rel).suffix.lower() != ".json" or not p.is_file():
+        is_json = Path(rel).suffix.lower() == ".json"
+        is_stdio = rel in ("stdout.txt", "stderr.txt")
+        if (not is_json and not is_stdio) or not p.is_file():
             continue
+        raw_txt = p.read_bytes().decode("utf-8", errors="replace")
+        docs: list[Any] = []
         try:
-            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, json.JSONDecodeError, RecursionError):
+            docs.append(json.loads(raw_txt))
+        except ValueError as exc:
+            if not isinstance(exc, json.JSONDecodeError):
+                return False, f"{rel}:invalid_json_value"
+            if is_stdio:
+                for ln in raw_txt.splitlines():
+                    ls = ln.strip()
+                    if ls.startswith(("{", "[")):
+                        try:
+                            docs.append(json.loads(ls))
+                        except ValueError as line_exc:
+                            if not isinstance(line_exc, json.JSONDecodeError):
+                                return False, f"{rel}:invalid_json_value"
+                        except RecursionError:
+                            return False, f"{rel}:json_too_deep"
+        except (OSError, RecursionError):
             continue
-        try:
-            err = _walk(data)
-        except RecursionError:
-            return False, f"{rel}:json_too_deep"
-        if err is not None:
-            return False, f"{rel}:{err}"
+        for data in docs:
+            try:
+                err = _walk(data)
+            except RecursionError:
+                return False, f"{rel}:json_too_deep"
+            if err is not None:
+                return False, f"{rel}:{err}"
     return True, "ok"
 
 
@@ -554,12 +957,11 @@ def _verify_urdf_mesh_sidecars(staged: dict[str, Path]) -> tuple[bool, str]:
         if Path(rel).suffix.lower() != ".urdf":
             continue
         urdf_dir = Path(rel).parent
-        refs = extract_urdf_mesh_refs(p.read_text(encoding="utf-8", errors="replace"))
+        refs = extract_urdf_mesh_refs(p.read_bytes())
         for fn in refs:
-            # Strip optional package:// or file:// prefix only if relative filename check fails; reject escaping paths
-            if fn.startswith("/") or ".." in Path(fn).parts:
+            if fn.startswith("/") or "://" in fn or ".." in Path(fn).parts:
                 return False, f"{rel}:invalid_mesh_ref:{fn}"
-            expected_rel = (urdf_dir / fn).as_posix() if str(urdf_dir) != "." else fn
+            expected_rel = (urdf_dir / fn).as_posix() if str(urdf_dir) != "." else Path(fn).as_posix()
             target = staged_norm.get(expected_rel)
             if target is None or not target.is_file() or target.stat().st_size <= 0:
                 return False, f"{rel}:missing_companion_mesh:{expected_rel}"
@@ -590,6 +992,8 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
         if os.geteuid() == 0:
             os.chown(parent_dir, 0, 0)
             os.chmod(parent_dir, 0o755)
+    # Provision the private root:COMPARE_UID comparison directory BEFORE any submission runs.
+    _ensure_private_cmp_root(Path("/tmp/solidcraft-png-cmp"))
 
     arch_wrap = setarch_prefix()
     gold_bin = context.gold / "bin"
@@ -608,12 +1012,79 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
         else:
             non_gui.append((cf, spec))
 
+    # Enforce overall monotonic grade_timeout budget across all parallel and serial phases
+    # (reserving a short tail for cleanup and reward publishing when budget > 10s).
+    raw_budget = max(0.0, float(context.grade_timeout))
+    cleanup_reserve = min(5.0, 0.05 * raw_budget) if raw_budget > 10.0 else 0.0
+    grade_deadline = time.monotonic() + max(0.0, raw_budget - cleanup_reserve)
+
+    def _budget_exhausted_record(spec: dict[str, Any]) -> dict[str, Any]:
+        fam = spec["family"]
+        cid = f"{fam}__{spec['id']}"
+        total_c = max(1, len(spec.get("outputs", [])))
+        return {
+            "id": cid,
+            "family": fam,
+            "score": 0.0,
+            "passed_components": 0,
+            "total_components": total_c,
+            "gold_rc": None,
+            "sub_rc": 124,
+            "details": ["grade_budget_exhausted"],
+        }
+
     # Exclusive UID lease pool so concurrent workers NEVER collide on UID or pkill each other
     uid_pool: queue.Queue[int] = queue.Queue()
     for u in SUB_WORKER_UIDS:
         uid_pool.put(u)
+    tests_root = Path(__file__).resolve().parents[1]
+    cmp_workers: list[_CompareWorker] = []
+    cmp_workers_lock = threading.Lock()
+    cmp_local = threading.local()
+
+    def _get_cmp_worker() -> _CompareWorker:
+        w = getattr(cmp_local, "worker", None)
+        if w is None:
+            w = _CompareWorker(tests_root)
+            cmp_local.worker = w
+            with cmp_workers_lock:
+                cmp_workers.append(w)
+        return w
+
+    def _kill_all_cmp_workers() -> None:
+        with cmp_workers_lock:
+            ws = list(cmp_workers)
+        for w in ws:
+            w.kill()
+
+    def _close_all_cmp_workers() -> None:
+        with cmp_workers_lock:
+            ws = list(cmp_workers)
+        for w in ws:
+            w.close()
+
+    def _supervised_compare(
+        rel: str,
+        ref_path: Path,
+        sub_path: Path,
+        ref_prefixes: tuple[str, ...],
+        sub_prefixes: tuple[str, ...],
+        *,
+        is_gui: bool,
+        allow_errors: bool,
+    ) -> tuple[bool, str]:
+        cmp_deadline = min(grade_deadline, time.monotonic() + PER_COMPARE_TIMEOUT_S)
+        ok, why = _get_cmp_worker().compare(
+            rel, ref_path, sub_path, gold_cli, ref_prefixes, sub_prefixes,
+            is_gui=is_gui, allow_errors=allow_errors, deadline=cmp_deadline,
+        )
+        if why == "grade_budget_exhausted" and time.monotonic() < grade_deadline:
+            return False, "compare_timeout"
+        return ok, why
 
     def eval_one(cf: Path, spec: dict[str, Any], gui_slot: int | None = None) -> dict[str, Any]:
+        if time.monotonic() >= grade_deadline:
+            return _budget_exhausted_record(spec)
         fam = spec["family"]
         cid = f"{fam}__{spec['id']}"
         is_gui = spec["kind"] == "gui"
@@ -621,6 +1092,7 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
         expect_rc = spec.get("expect_rc")
         allow_nz = bool(spec.get("allow_nonzero", False))
         required_outs = list(spec.get("outputs", []))
+        allow_err_outs = set(spec.get("allow_errors_outputs", ()))
 
         gold_stage_root = context.run / "inputs_gold" / cid
         gold_a_work = context.run / "gold_a" / cid
@@ -639,27 +1111,36 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
         gold_times: list[float] = []
         try:
             for attempt in range(2):
+                if time.monotonic() >= grade_deadline:
+                    return _budget_exhausted_record(spec)
                 if is_gui:
                     assert gui_slot is not None
                     with _IsolatedXvfb(110 + gui_slot * 3, context.run / "xauth" / f"ga_{cid}", uid=None) as (disp, xa):
                         ga = _run_with_evidence(
                             spec, gold_case_dir, gold_a_work, gold_a_ev, gold_assets_dir, gold_bin,
-                            uid=None, display=disp, xauthority=xa, arch_wrap=arch_wrap,
+                            uid=None, display=disp, xauthority=xa, arch_wrap=arch_wrap, deadline=grade_deadline,
                         )
+                    if time.monotonic() >= grade_deadline:
+                        return _budget_exhausted_record(spec)
                     with _IsolatedXvfb(111 + gui_slot * 3, context.run / "xauth" / f"gb_{cid}", uid=None) as (disp, xa):
                         gb = _run_with_evidence(
                             spec, gold_case_dir, gold_b_work, gold_b_ev, gold_assets_dir, gold_bin,
-                            uid=None, display=disp, xauthority=xa, arch_wrap=arch_wrap,
+                            uid=None, display=disp, xauthority=xa, arch_wrap=arch_wrap, deadline=grade_deadline,
                         )
                 else:
                     ga = _run_with_evidence(
                         spec, gold_case_dir, gold_a_work, gold_a_ev, gold_assets_dir, gold_bin,
-                        uid=None, display=None, xauthority=None, arch_wrap=arch_wrap,
+                        uid=None, display=None, xauthority=None, arch_wrap=arch_wrap, deadline=grade_deadline,
                     )
+                    if time.monotonic() >= grade_deadline:
+                        return _budget_exhausted_record(spec)
                     gb = _run_with_evidence(
                         spec, gold_case_dir, gold_b_work, gold_b_ev, gold_assets_dir, gold_bin,
-                        uid=None, display=None, xauthority=None, arch_wrap=arch_wrap,
+                        uid=None, display=None, xauthority=None, arch_wrap=arch_wrap, deadline=grade_deadline,
                     )
+
+                if time.monotonic() >= grade_deadline and (ga["timed_out"] or gb["timed_out"]):
+                    return _budget_exhausted_record(spec)
 
                 unstable_reasons = []
                 if ga["timed_out"] or gb["timed_out"]:
@@ -672,6 +1153,8 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                     unstable_reasons.append(f"gold_unexpected_nonzero:{ga['rc']}")
                 else:
                     for rel in required_outs:
+                        if time.monotonic() >= grade_deadline:
+                            return _budget_exhausted_record(spec)
                         pa = ga["staged"].get(rel)
                         pb = gb["staged"].get(rel)
                         if pa is None or pb is None:
@@ -679,15 +1162,17 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                                 f"gold_missing:{rel}({ga['stage_errors'].get(rel)}/{gb['stage_errors'].get(rel)})"
                             )
                         else:
-                            ok, why = compare_output_file(
+                            ok, why = _supervised_compare(
                                 rel,
                                 pa,
                                 pb,
-                                gold_cli,
                                 (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
                                 (str(gold_b_work), str(gold_assets_dir), str(gold_case_dir)),
                                 is_gui=is_gui,
+                                allow_errors=(rel in allow_err_outs),
                             )
+                            if why == "grade_budget_exhausted" or time.monotonic() >= grade_deadline:
+                                return _budget_exhausted_record(spec)
                             if not ok:
                                 unstable_reasons.append(f"{rel}:{why}")
                 if not unstable_reasons:
@@ -695,35 +1180,50 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                     gold_times = [ga["wall_s"], gb["wall_s"]]
                     if is_perf:
                         for rep in range(max(0, PERF_REPEATS - 2)):
+                            if time.monotonic() >= grade_deadline:
+                                return _budget_exhausted_record(spec)
                             gr = _run_with_evidence(
                                 spec, gold_case_dir, gold_b_work, context.run / f"ev_gold_rep{rep}" / cid,
                                 gold_assets_dir, gold_bin,
-                                uid=None, display=None, xauthority=None, arch_wrap=arch_wrap,
+                                uid=None, display=None, xauthority=None, arch_wrap=arch_wrap, deadline=grade_deadline,
                             )
+                            if time.monotonic() >= grade_deadline and gr["timed_out"]:
+                                return _budget_exhausted_record(spec)
                             if gr["timed_out"] or gr["rc"] != ga["rc"]:
                                 raise EvaluationError(f"gold perf repeat {rep} failed on {cid}")
                             for rel in required_outs:
+                                if time.monotonic() >= grade_deadline:
+                                    return _budget_exhausted_record(spec)
                                 pa = ga["staged"].get(rel)
                                 pb = gr["staged"].get(rel)
                                 if pa is None or pb is None:
                                     raise EvaluationError(f"gold perf repeat {rep} missing {rel} on {cid}")
-                                ok_r, why_r = compare_output_file(
-                                    rel, pa, pb, gold_cli,
+                                ok_r, why_r = _supervised_compare(
+                                    rel, pa, pb,
                                     (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
                                     (str(gold_b_work), str(gold_assets_dir), str(gold_case_dir)),
                                     is_gui=is_gui,
+                                    allow_errors=(rel in allow_err_outs),
                                 )
+                                if why_r == "grade_budget_exhausted" or time.monotonic() >= grade_deadline:
+                                    return _budget_exhausted_record(spec)
                                 if not ok_r:
                                     raise EvaluationError(f"gold perf repeat {rep} unstable {rel} ({why_r}) on {cid}")
                             gold_times.append(gr["wall_s"])
                     break
-                if attempt == 0:
-                    time.sleep(0.2)
+                if attempt == 0 and time.monotonic() < grade_deadline:
+                    time.sleep(min(0.2, max(0.0, grade_deadline - time.monotonic())))
             if not stable or ga is None:
+                if time.monotonic() >= grade_deadline:
+                    return _budget_exhausted_record(spec)
                 raise EvaluationError(f"gold unstable or failed expectations on {cid}: {unstable_reasons}")
         finally:
             shutil.rmtree(gold_stage_root, ignore_errors=True)
             shutil.rmtree(gold_b_work, ignore_errors=True)
+
+        if time.monotonic() >= grade_deadline:
+            shutil.rmtree(gold_a_work, ignore_errors=True)
+            return _budget_exhausted_record(spec)
 
         # Phase 2: Submission run under an exclusively leased worker UID + per-case isolated inputs + NETNS
         sub_uid = uid_pool.get()
@@ -731,6 +1231,7 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
         sub_work = Path("/work/sub") / f"u{sub_uid}_{cid}"
         sub_xauth_dir = Path("/tmp/solidcraft-inputs") / f"xauth_u{sub_uid}_{cid}"
         try:
+            kill_user(sub_uid)
             sub_case_dir, sub_assets_dir = _stage_case_inputs(
                 spec, cf.parent, src_assets, sub_stage_root, uid=sub_uid,
             )
@@ -741,21 +1242,26 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                 with _IsolatedXvfb(112 + gui_slot * 3, sub_xauth_dir, uid=sub_uid) as (disp, xa):
                     sub = _run_with_evidence(
                         spec, sub_case_dir, sub_work, sub_ev, sub_assets_dir, sub_bin,
-                        uid=sub_uid, display=disp, xauthority=xa, arch_wrap=arch_wrap,
+                        uid=sub_uid, display=disp, xauthority=xa, arch_wrap=arch_wrap, deadline=grade_deadline,
                     )
             else:
                 sub = _run_with_evidence(
                     spec, sub_case_dir, sub_work, sub_ev, sub_assets_dir, sub_bin,
-                    uid=sub_uid, display=None, xauthority=None, arch_wrap=arch_wrap,
+                    uid=sub_uid, display=None, xauthority=None, arch_wrap=arch_wrap, deadline=grade_deadline,
                 )
                 sub_times.append(sub["wall_s"])
                 if is_perf and not sub["timed_out"] and sub["rc"] == ga["rc"]:
                     for rep in range(PERF_REPEATS - 1):
+                        if time.monotonic() >= grade_deadline:
+                            sub["timed_out"] = True
+                            break
+                        sub_work_rep = Path("/work/sub") / f"u{sub_uid}_{cid}_rep{rep}"
                         sr = _run_with_evidence(
-                            spec, sub_case_dir, sub_work, context.run / f"ev_sub_rep{rep}" / cid,
+                            spec, sub_case_dir, sub_work_rep, context.run / f"ev_sub_rep{rep}" / cid,
                             sub_assets_dir, sub_bin,
-                            uid=sub_uid, display=None, xauthority=None, arch_wrap=arch_wrap,
+                            uid=sub_uid, display=None, xauthority=None, arch_wrap=arch_wrap, deadline=grade_deadline,
                         )
+                        shutil.rmtree(sub_work_rep, ignore_errors=True)
                         sub_repeats.append(sr)
                         if sr["timed_out"] or sr["rc"] != ga["rc"]:
                             sub = sr
@@ -763,12 +1269,13 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                         sub_times.append(sr["wall_s"])
             kill_user(sub_uid)
 
-            # Score: exit-code gate, then per-output component fraction (never credit missing outputs)
-            if sub["timed_out"] or sub["rc"] != ga["rc"]:
+            # Score: exit-code gate, then per-output component fraction (never credit missing outputs or post-deadline work)
+            budget_hit = time.monotonic() >= grade_deadline
+            if budget_hit or sub["timed_out"] or sub["rc"] != ga["rc"]:
                 score = 0.0
                 passed_c = 0
                 total_c = max(1, len(required_outs))
-                details = [f"rc:{sub['rc']}!=gold:{ga['rc']}"]
+                details = ["grade_budget_exhausted" if budget_hit else f"rc:{sub['rc']}!=gold:{ga['rc']}"]
             else:
                 if not required_outs:
                     score, passed_c, total_c, details = 1.0, 1, 1, ["rc_match"]
@@ -776,64 +1283,87 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                     passed_c = 0
                     details = []
                     for rel in required_outs:
+                        if time.monotonic() >= grade_deadline:
+                            budget_hit = True
+                            break
                         pr = ga["staged"].get(rel)
                         ps = sub["staged"].get(rel)
                         if pr is None or ps is None:
                             err_s = sub["stage_errors"].get(rel, "missing")
                             details.append(f"{rel}:missing({err_s})")
                         else:
-                            ok, why = compare_output_file(
+                            ok, why = _supervised_compare(
                                 rel,
                                 pr,
                                 ps,
-                                gold_cli,
                                 (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
                                 (str(sub_work), str(sub_assets_dir), str(sub_case_dir)),
                                 is_gui=is_gui,
+                                allow_errors=(rel in allow_err_outs),
                             )
+                            if why == "grade_budget_exhausted" or time.monotonic() >= grade_deadline:
+                                budget_hit = True
+                                break
                             if ok:
                                 passed_c += 1
                             else:
                                 details.append(f"{rel}:{why}")
-                    ok_bytes, why_bytes = _verify_export_byte_reports(sub["staged"])
-                    if not ok_bytes:
-                        details.append(f"export_bytes_mismatch:{why_bytes}")
-                        passed_c = max(0, passed_c - 1)
-                    ok_urdf, why_urdf = _verify_urdf_mesh_sidecars(sub["staged"])
-                    if not ok_urdf:
-                        details.append(f"urdf_sidecar_error:{why_urdf}")
-                        passed_c = max(0, passed_c - 1)
-                    total_c = len(required_outs)
-                    score = passed_c / total_c
+                    if budget_hit:
+                        score, passed_c, total_c, details = 0.0, 0, len(required_outs), ["grade_budget_exhausted"]
+                    else:
+                        ok_bytes, why_bytes = _verify_export_byte_reports(sub["staged"])
+                        if not ok_bytes:
+                            details.append(f"export_bytes_mismatch:{why_bytes}")
+                            passed_c = max(0, passed_c - 1)
+                        ok_urdf, why_urdf = _verify_urdf_mesh_sidecars(sub["staged"])
+                        if not ok_urdf:
+                            details.append(f"urdf_sidecar_error:{why_urdf}")
+                            passed_c = max(0, passed_c - 1)
+                        total_c = len(required_outs)
+                        score = passed_c / total_c
 
-                if is_perf and score > 0.0:
-                    # Every timed repeat must independently produce and match all required outputs.
+                if not budget_hit and is_perf and score > 0.0:
+                    # Every timed repeat must independently produce and match all required outputs within deadline.
                     rep_ok = len(sub_times) == PERF_REPEATS
                     if rep_ok:
                         for rep_idx, sr in enumerate(sub_repeats, start=2):
+                            if time.monotonic() >= grade_deadline:
+                                budget_hit = True
+                                rep_ok = False
+                                break
                             for rel in required_outs:
+                                if time.monotonic() >= grade_deadline:
+                                    budget_hit = True
+                                    rep_ok = False
+                                    break
                                 pr = ga["staged"].get(rel)
                                 ps = sr["staged"].get(rel)
                                 if pr is None or ps is None:
                                     rep_ok = False
                                     details.append(f"perf_rep{rep_idx}:{rel}:missing")
                                     break
-                                ok_rep, why_rep = compare_output_file(
+                                ok_rep, why_rep = _supervised_compare(
                                     rel,
                                     pr,
                                     ps,
-                                    gold_cli,
                                     (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
                                     (str(sub_work), str(sub_assets_dir), str(sub_case_dir)),
                                     is_gui=is_gui,
+                                    allow_errors=(rel in allow_err_outs),
                                 )
+                                if why_rep == "grade_budget_exhausted" or time.monotonic() >= grade_deadline:
+                                    budget_hit = True
+                                    rep_ok = False
+                                    break
                                 if not ok_rep:
                                     rep_ok = False
                                     details.append(f"perf_rep{rep_idx}:{rel}:{why_rep}")
                                     break
                             if not rep_ok:
                                 break
-                    if not rep_ok:
+                    if budget_hit:
+                        score, passed_c, details = 0.0, 0, ["grade_budget_exhausted"]
+                    elif not rep_ok:
                         score = 0.0
                         passed_c = 0
                     else:
@@ -863,18 +1393,55 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
 
     records: list[dict[str, Any]] = []
     n_workers = min(len(SUB_WORKER_UIDS), max(1, context.workers))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as ex:
-        futs = [ex.submit(eval_one, cf, spec, None) for cf, spec in non_gui]
-        for fut in concurrent.futures.as_completed(futs):
-            records.append(fut.result())
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=n_workers)
+    fut_to_spec: dict[concurrent.futures.Future[dict[str, Any]], dict[str, Any]] = {}
+    try:
+        try:
+            for cf, spec in non_gui:
+                if time.monotonic() >= grade_deadline:
+                    records.append(_budget_exhausted_record(spec))
+                    continue
+                fut_to_spec[ex.submit(eval_one, cf, spec, None)] = spec
+            pending: set[concurrent.futures.Future[dict[str, Any]]] = set(fut_to_spec)
+            while pending:
+                rem = grade_deadline - time.monotonic()
+                if rem <= 0.0:
+                    _kill_all_cmp_workers()
+                    for u in (*SUB_WORKER_UIDS, 10002):
+                        kill_user(u)
+                    active_futs: list[concurrent.futures.Future[dict[str, Any]]] = []
+                    for f in list(pending):
+                        if not f.cancel():
+                            active_futs.append(f)
+                        records.append(_budget_exhausted_record(fut_to_spec[f]))
+                    if active_futs:
+                        concurrent.futures.wait(active_futs)
+                    pending.clear()
+                    break
+                done, pending = concurrent.futures.wait(
+                    pending, timeout=min(0.2, rem), return_when=concurrent.futures.FIRST_COMPLETED,
+                )
+                for fut in done:
+                    records.append(fut.result())
+        finally:
+            _kill_all_cmp_workers()
+            ex.shutdown(wait=True, cancel_futures=True)
 
-    # Run calibrated performance cases sequentially (zero CPU contention for fair timing)
-    for cf, spec in perf_cases:
-        records.append(eval_one(cf, spec, None))
+        # Run calibrated performance cases sequentially (zero CPU contention for fair timing)
+        for cf, spec in perf_cases:
+            if time.monotonic() >= grade_deadline:
+                records.append(_budget_exhausted_record(spec))
+            else:
+                records.append(eval_one(cf, spec, None))
 
-    # Run GUI cases sequentially (each invocation gets its own authenticated Xvfb + openbox)
-    for idx, (cf, spec) in enumerate(gui_cases):
-        records.append(eval_one(cf, spec, idx))
+        # Run GUI cases sequentially (each invocation gets its own authenticated Xvfb + openbox)
+        for idx, (cf, spec) in enumerate(gui_cases):
+            if time.monotonic() >= grade_deadline:
+                records.append(_budget_exhausted_record(spec))
+            else:
+                records.append(eval_one(cf, spec, idx))
+    finally:
+        _close_all_cmp_workers()
 
     by_fam: dict[str, list[float]] = {}
     for rec in records:

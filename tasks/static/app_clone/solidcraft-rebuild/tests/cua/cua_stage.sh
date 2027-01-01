@@ -5,6 +5,11 @@
 # the repository's shared cua-verifier runtime.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+if [ ! -f "$here/make_projects.py" ]; then
+  for _cand in /task/tests/cua /tests/cua; do
+    if [ -f "$_cand/make_projects.py" ]; then here="$_cand"; break; fi
+  done
+fi
 UX=/logs/verifier/ux
 W=1920; H=1000
 mkdir -p "$UX" && chmod 700 "$UX"
@@ -22,8 +27,6 @@ echo "protected_symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null || ec
 
 cat > /cua/bin/run-submission <<'X'
 #!/bin/sh
-target=${1:-}
-shift 2>/dev/null || true
 cd /cua/sub || exit 1
 NS=""
 if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
@@ -96,12 +99,47 @@ if ! pgrep -u 10001 -x openbox >/dev/null 2>&1; then
   sleep 0.5
 fi
 
-arg_file=""
-if [ -n "$target" ] && [ "${target#-}" = "$target" ]; then
-  arg_file="/cua/sub/$target"
-elif [ -n "$target" ]; then
-  set -- "$target" "$@"
-fi
+set -- "$@"
+args_n=0
+expect_val=0
+label_desc=""
+# Rewrite any positional relative file argument under /cua/sub while preserving bare launches and CLI flags (--view, --read-only, --sample, etc.).
+orig_n=$#
+while [ "$orig_n" -gt 0 ]; do
+  a="$1"; shift; orig_n=$((orig_n - 1))
+  if [ "$expect_val" = 1 ]; then
+    set -- "$@" "$a"
+    expect_val=0
+  elif [ "$a" = "--view" ] || [ "$a" = "--theme-file" ] || [ "$a" = "--control" ] || [ "$a" = "--max-file-size" ] || [ "$a" = "--open-url" ]; then
+    set -- "$@" "$a"
+    expect_val=1
+  elif [ "${a#-}" != "$a" ]; then
+    set -- "$@" "$a"
+  elif [ "${a#/}" = "$a" ]; then
+    set -- "$@" "/cua/sub/$a"
+  else
+    set -- "$@" "$a"
+  fi
+  label_desc="${label_desc}${label_desc:+ }$a"
+done
+
+find_sub_win() {
+  sid=$(cat /cua/sub.sid 2>/dev/null || true)
+  if [ -n "$sid" ]; then
+    for p in $(pgrep -s "$sid" 2>/dev/null); do
+      wid=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+        xdotool search --onlyvisible --pid "$p" 2>/dev/null | head -1)
+      [ -n "$wid" ] && { printf '%s\n' "$wid"; return 0; }
+    done
+  fi
+  wid=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+    xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | head -1)
+  [ -n "$wid" ] && { printf '%s\n' "$wid"; return 0; }
+  hex=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+    wmctrl -l 2>/dev/null | awk 'NR==1{print $1}')
+  [ -n "$hex" ] && { printf '%d\n' "$hex" 2>/dev/null; return 0; }
+  return 1
+}
 
 rm -f /cua/sub.sid /cua/sub.exit /cua/sub.exit.tmp
 setsid sh -c '
@@ -121,21 +159,19 @@ setsid sh -c '
   chmod 600 /cua/sub.exit.tmp
   mv -f /cua/sub.exit.tmp /cua/sub.exit
   exit "$rc"
-' _ "$NS" "$@" ${arg_file:+"$arg_file"} \
+' _ "$NS" "$@" \
   >/logs/verifier/ux/desktop/sub_solidcraft.log 2>&1 </dev/null &
 for i in $(seq 1 20); do [ -s /cua/sub.sid ] && break; sleep 0.05; done
 ( for i in $(seq 1 40); do
-    w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | head -1)
+    w=$(find_sub_win || true)
     [ -n "$w" ] && { setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" "$win_w" "$win_h"; break; }
     sleep 0.5
   done ) >/dev/null 2>&1 </dev/null &
-echo "started submission solidcraft ${target}"
+echo "started submission solidcraft${label_desc:+ $label_desc}"
 X
 
 cat > /cua/bin/run-reference <<'X'
 #!/bin/sh
-target=${1:-}
-shift 2>/dev/null || true
 cd /cua/ref || exit 1
 mkdir -p /cua/home-ref/.config /cua/home-ref/.local/share /cua/home-ref/.cache /cua/home-ref/xdg-rt
 chmod 700 /cua/home-ref/xdg-rt
@@ -145,12 +181,26 @@ if [ ! -S /cua/home-ref/dbus.sock ]; then
     >/dev/null 2>&1 </dev/null &
   for i in $(seq 1 20); do [ -S /cua/home-ref/dbus.sock ] && break; sleep 0.1; done
 fi
-arg_file=""
-if [ -n "$target" ] && [ "${target#-}" = "$target" ]; then
-  arg_file="/cua/ref/$target"
-elif [ -n "$target" ]; then
-  set -- "$target" "$@"
-fi
+expect_val=0
+label_desc=""
+orig_n=$#
+while [ "$orig_n" -gt 0 ]; do
+  a="$1"; shift; orig_n=$((orig_n - 1))
+  if [ "$expect_val" = 1 ]; then
+    set -- "$@" "$a"
+    expect_val=0
+  elif [ "$a" = "--view" ] || [ "$a" = "--theme-file" ] || [ "$a" = "--control" ] || [ "$a" = "--max-file-size" ] || [ "$a" = "--open-url" ]; then
+    set -- "$@" "$a"
+    expect_val=1
+  elif [ "${a#-}" != "$a" ]; then
+    set -- "$@" "$a"
+  elif [ "${a#/}" = "$a" ]; then
+    set -- "$@" "/cua/ref/$a"
+  else
+    set -- "$@" "$a"
+  fi
+  label_desc="${label_desc}${label_desc:+ }$a"
+done
 rm -f /cua/ref.sid /cua/ref.exit /cua/ref.exit.tmp
 setsid sh -c '
   printf "%s\n" "$$" > /cua/ref.sid
@@ -169,7 +219,7 @@ setsid sh -c '
   chmod 600 /cua/ref.exit.tmp
   mv -f /cua/ref.exit.tmp /cua/ref.exit
   exit "$rc"
-' _ "${DISPLAY:-:1}" "$@" ${arg_file:+"$arg_file"} \
+' _ "${DISPLAY:-:1}" "$@" \
   >/logs/verifier/ux/desktop/ref_solidcraft.log 2>&1 </dev/null &
 for i in $(seq 1 20); do [ -s /cua/ref.sid ] && break; sleep 0.05; done
 if ! DISPLAY="${DISPLAY:-:1}" wmctrl -m >/dev/null 2>&1; then
@@ -204,11 +254,19 @@ ref_x=$((dw / 2))
 ref_w=$((dw / 2 - 20)); [ "$ref_w" -gt 940 ] && ref_w=940
 ref_h=$((dh - 30)); [ "$ref_h" -gt 940 ] && ref_h=940
 ( for i in $(seq 1 40); do
-    w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | tail -1)
+    w=""
+    rsid=$(cat /cua/ref.sid 2>/dev/null || true)
+    if [ -n "$rsid" ]; then
+      for p in $(pgrep -s "$rsid" 2>/dev/null); do
+        w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --pid "$p" 2>/dev/null | tail -1)
+        [ -n "$w" ] && break
+      done
+    fi
+    [ -z "$w" ] && w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | tail -1)
     [ -n "$w" ] && { DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" "$ref_x" 0 windowsize "$w" "$ref_w" "$ref_h"; break; }
     sleep 0.5
   done ) >/dev/null 2>&1 </dev/null &
-echo "started reference solidcraft ${target}"
+echo "started reference solidcraft${label_desc:+ $label_desc}"
 X
 
 cat > /cua/bin/quit-all <<'X'
@@ -226,11 +284,29 @@ sid_alive() {
 }
 
 sub_win() {
-  setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
-    xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | head -1
+  if [ -n "$sub_sid" ]; then
+    for p in $(pgrep -s "$sub_sid" 2>/dev/null); do
+      w=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+        xdotool search --onlyvisible --pid "$p" 2>/dev/null | head -1)
+      [ -n "$w" ] && { printf '%s\n' "$w"; return 0; }
+    done
+  fi
+  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+    xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | head -1)
+  [ -n "$w" ] && { printf '%s\n' "$w"; return 0; }
+  hex=$(setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+    wmctrl -l 2>/dev/null | awk 'NR==1{print $1}')
+  [ -n "$hex" ] && { printf '%d\n' "$hex" 2>/dev/null; return 0; }
+  return 1
 }
 
 ref_win() {
+  if [ -n "$ref_sid" ]; then
+    for p in $(pgrep -s "$ref_sid" 2>/dev/null); do
+      w=$(DISPLAY="$disp" xdotool search --onlyvisible --pid "$p" 2>/dev/null | tail -1)
+      [ -n "$w" ] && { printf '%s\n' "$w"; return 0; }
+    done
+  fi
   DISPLAY="$disp" xdotool search --onlyvisible --name 'SolidCraft' 2>/dev/null | tail -1
 }
 

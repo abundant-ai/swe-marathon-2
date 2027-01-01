@@ -8,6 +8,7 @@ both with gold `solidcraft-cli eval` to print exact volume/area/bbox/body-count 
 from __future__ import annotations
 
 import grp
+import hashlib
 import json
 import math
 import os
@@ -35,6 +36,7 @@ from verifier.harness import NETNS, netns_works
 
 SUB_ROOT = Path("/cua/sub")
 REF_ROOT = Path("/cua/ref")
+ORIG_ROOT = Path("/cua/projects")
 GOLD_CLI = Path("/opt/gold/bin/solidcraft-cli")
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -322,6 +324,15 @@ def main() -> int:
         print(f"REF_ERROR: {ref_err}")
     if sub_err is not None:
         print(f"SUB_ERROR: {sub_err}")
+    orig_b, orig_err = _read_safe_bytes(ORIG_ROOT, rel)
+    if orig_err is None and orig_b is not None and sub_b is not None and ref_b is not None:
+        orig_sha = hashlib.sha256(orig_b).hexdigest()
+        sub_sha = hashlib.sha256(sub_b).hexdigest()
+        ref_sha = hashlib.sha256(ref_b).hexdigest()
+        sub_unch = sub_sha == orig_sha
+        ref_unch = ref_sha == orig_sha
+        state_orig = "SAME" if (sub_unch and ref_unch) else "MODIFIED"
+        print(f"ORIGINAL_UNCHANGED: {state_orig} (sub_matches_starter={sub_unch} ref_matches_starter={ref_unch})")
 
     ext = Path(rel).suffix.lower()
     if ext in CAD_EVAL_EXTS and ref_b is not None and sub_b is not None:
@@ -494,6 +505,10 @@ def main() -> int:
             print(f"DXF_SEGMENTS_REF: {json.dumps(info['ref_entities'])[:900]}")
             print(f"DXF_SEGMENTS_SUB: {json.dumps(info['sub_entities'])[:900]}")
         print(f"MATCH: {'SAME' if same else 'DIFFERENT'}")
+        return 0
+
+    if ext in CAD_EVAL_EXTS or ext == ".dxf":
+        print("MATCH: DIFFERENT")
         return 0
 
     if sub_b is not None and ref_b is not None:

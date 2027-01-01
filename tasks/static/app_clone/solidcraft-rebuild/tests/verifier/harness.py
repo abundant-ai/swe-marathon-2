@@ -34,10 +34,24 @@ def processors() -> int:
     return n
 
 
-def kill_user(uid: int) -> None:
-    r = subprocess.run(["pkill", "-KILL", "-u", str(uid)], check=False)
-    if r.returncode == 0:
-        time.sleep(0.3)
+def kill_user(uid: int, *, wait_s: float = 5.0) -> None:
+    """Force-terminate every process belonging to uid and wait until none remain."""
+    deadline = time.monotonic() + max(0.2, wait_s)
+    while True:
+        r = subprocess.run(["pkill", "-KILL", "-u", str(uid)], check=False)
+        chk = subprocess.run(
+            ["pgrep", "-u", str(uid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if chk.returncode != 0:
+            if r.returncode == 0:
+                time.sleep(0.05)
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.05)
 
 
 def clean_world_tmp() -> None:
