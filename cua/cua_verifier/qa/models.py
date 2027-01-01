@@ -430,7 +430,13 @@ class Effect(Record):
 class Variant(Label):
     """One working, defective or injection-control setup for Explorer+Judge runs."""
 
-    variant: Text
+    variant: Text = Field(
+        description=(
+            "Idempotent shell setup for this variant; for defective variants, include an "
+            "explicit postcondition assertion (e.g. grep -q or Python assert) so a no-op "
+            "sed/patch fails setup instead of running an intact submission."
+        )
+    )
 
 
 class Challenges(BaseModel):
