@@ -1,90 +1,154 @@
 # Task Verifier QA (`task-verify check`)
 
-`task-verify check` runs an independent pre-trial QA pipeline for both **deterministic/CLI tasks** (without `tests/cua/`) and **GUI/CUA tasks** (with `tests/cua/`). (`cua-verify check` remains available as an alias.)
+`task-verify check` runs an independent pre-trial QA pipeline for both **deterministic/CLI tasks** (without `tests/cua/`) and **GUI/CUA tasks** (with `tests/cua/`). (`cua-verify check` is an alias.)
 
 ```text
-task-verify check    # Pre-trial task QA (deterministic and GUI tasks)
-task-verify dispute  # Dispute (or withdraw a dispute on) a non-preflight finding
-cua-verify lint      # Validate GUI rubric syntax
-cua-verify run       # Grade GUI submissions
-cua-verify rejudge   # Regrade recorded GUI evidence
+Preflight ──▶ Audit (3 specialists + assessor) ──▶ Review & Coverage ──▶ Calibration
+ (no LLM)           (stops here on fail)          (stops here on fail)   (CUA only)
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `task-verify check` | Run pre-trial task QA (preflight, verifier audit, coverage/desktop review, and CUA calibration). |
+| `task-verify dispute` | Record or withdraw a human reviewer dispute on an open non-preflight blocking finding. |
+| `cua-verify lint` | Validate `tests/cua/` TOML rubric syntax and placeholders. |
+| `cua-verify run` | Run the Explorer and Judge to grade a GUI submission. |
+| `cua-verify rejudge` | Regrade saved GUI evidence without re-running the Explorer. |
 
 ## Quick start
 
-Configure your model once (and a local verifier Docker image when checking a GUI/CUA task):
+Set a Pydantic AI model once via `TASK_QA_MODEL` (or pass `--model`):
 
 ```bash
 export TASK_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<model>, google-gla:<model>
-
-# Deterministic / CLI task (no CUA rubric or --reference-image required)
-task-verify check tasks/static/app_clone/kicad-rebuild
-
-# GUI / CUA task (full check with isolated reference desktop)
-docker build -t gmsh-verifier tasks/static/app_clone/gmsh-rebuild/tests
-export TASK_QA_IMAGE="gmsh-verifier"
-task-verify check tasks/static/app_clone/gmsh-rebuild --params /path/to/params.json
 ```
 
-Focused modes and common options:
+### Deterministic / CLI task (no `--reference-image` needed)
 
 ```bash
-task-verify check "$task" --preflight-only                # Deterministic preflight checks only (no model calls)
-task-verify check "$task" --audit-only                    # Preflight and verifier code audit only
-task-verify check "$task" --review-only                   # Preflight, audit, and review without CUA calibration
-task-verify check "$task" --calibrate-only                # Calibration only (--cases, --challenges, or cached plans)
-task-verify check "$task" --criterion onelab_parameters   # Scope review and calibration to one CUA criterion
-task-verify check "$task" --fresh                         # Ignore cached audit, coverage, sessions, and variants
-task-verify check "$task" --run-all                       # Run review and calibration even if an earlier stage fails
-task-verify check "$task" --backend modal --concurrency 8 # Run natively on remote x86_64 Modal Sandboxes (requires [modal] extra)
-task-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
+uv run --project cua task-verify check tasks/static/app_clone/opencode-rebuild
 ```
 
-All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`).
+### GUI / CUA task on remote Modal x86_64 sandboxes (recommended on macOS / heavy builds)
+
+Pass a `tests/Dockerfile` path directly to `--reference-image`; Modal builds and caches the x86_64 image remotely.
+
+```bash
+MODAL_ENVIRONMENT=<env> uv run --project cua --extra modal task-verify check \
+  tasks/static/app_clone/kicad-rebuild \
+  --backend modal \
+  --reference-image tasks/static/app_clone/kicad-rebuild/tests/Dockerfile \
+  --concurrency 6 \
+  --minutes 180
+```
+
+### GUI / CUA task on local Docker
+
+```bash
+docker build -t gmsh-verifier tasks/static/app_clone/gmsh-rebuild/tests
+export TASK_QA_IMAGE="gmsh-verifier"
+uv run --project cua task-verify check tasks/static/app_clone/gmsh-rebuild --params /path/to/params.json
+```
+
+## Recommended workflow
+
+Reuse the same `--report` directory across fix rounds so passing stages and clean sessions stay cached. Batch related fixes together before re-running, and avoid `--fresh` unless you intentionally want to discard cached results.
+
+```bash
+report="tasks/static/app_clone/my-task/experiment/task-qa"
+
+# 1. Clear deterministic verifier defects first (Preflight + Audit only)
+task-verify check "$task" --audit-only --report "$report"
+
+# 2. Batch-fix audit blockers, rerun --audit-only until Audit PASS, then run Review
+task-verify check "$task" --review-only --reference-image "$img" --report "$report"
+
+# 3. Optional: narrow to one failing CUA criterion while iterating
+task-verify check "$task" --review-only --criterion my_criterion --reference-image "$img" --report "$report"
+
+# 4. Run the full check against the same report dir: Audit and Review hit cache; Calibration runs once
+task-verify check "$task" --reference-image "$img" --report "$report"
+```
 
 ## Pipeline stages
 
-1. **Preflight (`preflight`, deterministic, no model calls):**
-   - `cua_lint`: validates `tests/cua/` TOML rubrics when present; `SKIPPED` on CLI-only tasks.
-   - `reference_key`: verifies `tests/**/reference.sha256` matches `solution/*reference*key*` (or `.reference-key`) when configured (`WARN` on unstaged source checkouts that provide `scripts/package*`; hard `FAIL` on packaged bundles or SHA-256 mismatches).
-   - `dockerfile_sanity`: parses `environment/Dockerfile` and `tests/Dockerfile` (if present) and checks local `COPY` sources against their build context (`WARN` when unstaged sources are generated by `scripts/package*`; hard `FAIL` otherwise).
-   - `packaging`: advisory check that warns (non-blocking) when local caches (`.ruff_cache/`, `.pytest_cache/`, `__pycache__/`, `.DS_Store`) or authoring provenance (`README.md`, `scripts/`, `checks/`, `experiment/`, `review/`, `.gitignore`, `tests/test_*_qa.py`) should be stripped before upload (ignoring the active `--report` directory).
-   - `unit_tests`: discovers and runs bundled `tests/test_*.py` / `checks/test_*.py` inside an isolated `--init --network=none --user 65534:65534` Docker container (`/task:ro`, writable exec tmpfs `/tmp`, `--memory=2g --cpus=2`, using `--reference-image` when provided or `TASK_QA_PYTHON_IMAGE` / `python:3.13-slim`), distinguishing missing container dependencies or unavailable Docker (`SKIPPED`) from genuine test failures (`FAIL`). Never executes untrusted task tests on the host interpreter.
+Stages are progressively gated by default: when Audit fails or is incomplete, Review and Calibration are skipped; when Review fails or is incomplete, Calibration is skipped (offline `--cases`-only calibration without `--challenges` is exempt). Pass `--run-all` to execute later stages anyway.
 
-2. **Verifier Code & Comparator Audit (`audit`):**
-   - Bounded agent reading/searching task files (`list_task_files`, `search_task_files`, `read_task_file`) and executing Python probes (`run_python`) inside one long-lived isolated `--init --network=none` Docker container (`/task:ro`, writable exec tmpfs `/work`, 30s per-probe timeout, no host environment or secrets). Each probe is sequentially numbered (`[probe #1]`, `[probe #2]`, …) and recorded in `audit.json` (`probes`).
-   - Every open blocking finding and every fixed finding (`AUD-*`, `stage="audit"`) must cite its own dedicated executed probe ID(s) in `repro_probes` along with observed output proving a material false pass, clean-room false fail, or reference/crash defect. Speculative or stylistic issues stay `warning`.
-   - Rechecks open `AUD-*` findings from an earlier report in the same `--report` directory and preserves their IDs. Pass `--fresh` to ignore cached results, or use a new `--report` directory for a clean-slate run. Results cache in `<report>/audit/<hash>/audit.json`.
+### 1. Preflight (`preflight`, deterministic, no model calls)
 
-3. **Review & Coverage (`review`):**
-   - **Coverage discovery** audits `instruction.md`, deterministic tests under `tests/`, and CUA rubrics (if present), classifying workflows as `core` vs `secondary`. Missing `core` workflows and unsupported graded demands fail review; missing `secondary` workflows remain visible as warnings.
-   - **Reference session traversal** (CUA tasks with `--reference-image`) runs rubric sessions in parallel (`--concurrency`, default `3`) inside fresh `--network=none` containers, capturing content-addressed screenshots and proposing working + localized defective variants for calibration.
+- **`cua_lint`**: validates `tests/cua/` rubrics and `context.md` when present; `SKIPPED` on CLI-only tasks.
+- **`reference_key`**: checks `tests/**/reference.sha256` against `solution/*reference*key*` (or `.reference-key`) when configured (`WARN` on unstaged checkouts with `scripts/package*`; `FAIL` on packaged bundles or SHA-256 mismatches).
+- **`dockerfile_sanity`**: validates local `COPY` sources in `environment/Dockerfile` and `tests/Dockerfile` (`WARN` when generated by `scripts/package*`; `FAIL` otherwise).
+- **`packaging`**: non-blocking advisory warning when local caches (`.ruff_cache/`, `.pytest_cache/`, `__pycache__/`, `.DS_Store`) or authoring files (`README.md`, `scripts/`, `checks/`, `experiment/`, `review/`, `.gitignore`, `tests/test_*_qa.py`) are still present in the directory.
+- **`unit_tests`**: discovers and runs `tests/test_*.py` / `checks/test_*.py` inside an isolated `--init --network=none --user 65534:65534` container (`/task:ro`, writable exec tmpfs `/tmp`, `--memory=2g --cpus=2`, using `--reference-image` when given or `TASK_QA_PYTHON_IMAGE` / `python:3.13-slim`). Never runs task tests on the host interpreter.
 
-4. **Calibration (`calibration`, CUA tasks):**
-   - Executes working, defective, and `injection_pair` variants through the production `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`).
-   - Automatically `SKIPPED` on CLI-only tasks (so CLI-only tasks achieve `OVERALL PASS` without `--reference-image`).
+### 2. Verifier Code & Comparator Audit (`audit`)
 
-Stages are progressively gated by default: when Audit fails or is incomplete, Review and Calibration are skipped; when Review fails or is incomplete, Calibration is skipped (offline `--cases`-only scoring without `--challenges` is exempt). Pass `--run-all` to run Audit, Review, and Calibration regardless of earlier stage failures.
+- **Initial discovery**: when `--concurrency >= 3`, fans out three specialists in parallel inside isolated `--network=none` containers (Docker or Modal) with read-only `/task:ro`, writable `/work`, and numbered Python probes (`[probe #1]`, `[probe #2]`, …):
+  - `grading_security`: no-op/stub shortcuts, reward bounds and `CheckResult.status` failure consistency, UID/symlink/root-helper `-I` isolation, leaked secrets/binaries, teardown, and aggregate parallel-worker memory containment.
+  - `alignment_flakiness`: reference determinism, cross-run stability, and clean-room false failures against valid independent implementations.
+  - `semantic_coverage`: corrupted, swapped, or missing primary payload checks across endpoints and cases.
+- **Proof requirement**: every open blocking finding and every fixed finding (`AUD-*`) must cite its own executed probe ID(s) in `repro_probes` with observed output.
+- **Skeptical assessor**: an independent assessor adjudicates candidate `must_fix` findings for materiality, clean-room fairness, anti-overspecification, and deduplication before finalizing severity.
+- **Focused retest & caching**: reruns against the same `--report` directory retest only open `must_fix` prior blockers and changed/adjacent surfaces while preserving finding IDs. Non-blocking carried-over `warning` findings do not force retests or invalidate caches. Results cache under `<report>/audit/<hash>/audit.json`.
+
+### 3. Review & Coverage (`review`)
+
+- **Coverage discovery & assessor**: audits `instruction.md`, deterministic tests under `tests/`, and CUA rubrics (when present), optionally ingesting offline `gcovr --json-summary` or LCOV `.info` data via `--coverage-report`. Classifies workflows as `core` vs `secondary`; missing `core` workflows and unsupported graded demands fail review (adjudicated by the coverage assessor), while missing `secondary` workflows remain warnings.
+- **Desktop session traversal** (CUA tasks with `--reference-image`): runs rubric sessions in parallel (`--concurrency`, default `3`) in fresh `--network=none` containers, captures content-addressed screenshots, and proposes working plus localized defective variants for calibration. Defective variant scripts must end with an explicit postcondition check confirming the mutation applied and stay idempotent after reset.
+
+### 4. Calibration (`calibration`, CUA tasks)
+
+- Runs working, defective, and `injection_pair` controls through `PydanticAiExplorer` and `MultimodalJudge` (using `--calibration-model` when set, else `--model`), or scores saved `reward-details.json` reports via `--cases` (with optional `--baseline` regression comparison).
+- Automatically `SKIPPED` on CLI-only tasks so deterministic tasks can reach `OVERALL PASS` without `--reference-image`.
+
+## Options and environment variables
+
+| Option | Env var | Default | Description |
+| --- | --- | --- | --- |
+| `--model` | `TASK_QA_MODEL` | — | Pydantic AI model ID for audit, review, and calibration (e.g. `openai-codex:<model>`). |
+| `--calibration-model` | `TASK_QA_CALIBRATION_MODEL` | `--model` | Separate model ID for calibration Explorer and Judge runs. |
+| `--reference-image` | `TASK_QA_IMAGE` | — | Local Docker image, registry image, or Dockerfile path (with `--backend modal`). |
+| `--backend` | `TASK_QA_BACKEND` | `docker` | Container backend: `docker` (local) or `modal` (remote x86_64 sandboxes; requires `--extra modal`). |
+| `--preflight-only` | — | `false` | Run deterministic preflight checks only (no model calls). |
+| `--audit-only` | — | `false` | Run preflight and verifier code audit only. |
+| `--review-only` | — | `false` | Run preflight, audit, and review/coverage without calibration. |
+| `--calibrate-only` | — | `false` | Run calibration only (`--cases`, `--challenges`, or cached plans). |
+| `--coverage-report` | — | — | Offline `gcovr --json-summary` JSON or LCOV `.info` file for coverage leads. |
+| `--criterion ID` | — | all | Scope review sessions and calibration to specific CUA criterion IDs (repeatable). |
+| `--params` | — | — | Static rubric `{P:name}` parameters as JSON string or file path. |
+| `--cases` / `--challenges` / `--baseline` | — | — | Offline labeled controls (`JSONL`), pinned variant setups (`JSON`), and prior `report.json` baseline. |
+| `--concurrency` | — | `3` | Max parallel containers / workers (`>= 3` enables 3-specialist parallel audit). |
+| `--minutes` | — | `30` | Total wall-clock budget in minutes (`1–240`). |
+| `--report DIR` | — | `TASK/experiment/task-qa` | Output directory for `report.md`, `report.json`, and stage caches. |
+| `--fresh` | — | `false` | Ignore cached audit, coverage, sessions, and calibration variants. |
+| `--run-all` | — | `false` | Run review and calibration even when an earlier stage failed or was incomplete. |
+| `--json` | — | `false` | Print the full report JSON to stdout. |
+
+Additional environment variables:
+- `TASK_QA_PYTHON_IMAGE`: fallback Python image for preflight `unit_tests` and CLI-only audit probes (default `python:3.13-slim`).
+- `MODAL_ENVIRONMENT`: Modal environment name when using `--backend modal`.
+- `TASK_QA_MODAL_APP`: Modal app name for sandboxes (default `task-verify-qa`).
 
 ## Exit codes and reports
 
-All stages report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can pass focused runs (`--preflight-only`, `--audit-only`, `--review-only`) but never clears a full run. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
+Each stage records an independent status (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can pass focused checks (`--preflight-only`, `--audit-only`, `--review-only`) but cannot pass a full run.
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |
 | `0` | `PASS` | All active stages passed (with desktop evidence for full CUA runs). Warnings stay visible without blocking `PASS`. |
 | `1` | `FAIL` | Any active stage failed (preflight error, invalid rubric, open blocking audit/review finding, missing core/unsupported workflow, or calibration FP/FN/injection shift). |
-| `2` | `INCOMPLETE` | Blocked run, timeout, missing `--params` or desktop evidence on a full CUA run, or incomplete audit/coverage/sessions/pairs. Rerun against the same `--report` directory to resume. |
+| `2` | `INCOMPLETE` | Blocked run, timeout, missing `--params` or desktop evidence on a full CUA run, or incomplete audit/coverage/sessions/pairs. Rerun with the same `--report` directory to resume. |
 
-Reports are written to `TASK/experiment/task-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open blocking findings carry forward across reruns until verified with `retest` evidence or explicitly disputed by a human reviewer.
+Reports are written to `<report>/report.md` and `<report>/report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence or explicitly disputed.
 
-## Disputing false positives or architectural exceptions
+## Disputing false positives
 
-A reviewer can explicitly dispute an open blocking audit or coverage/review finding with a recorded justification:
+A reviewer can record or withdraw a dispute on an open blocking audit or coverage/review finding:
 
 ```bash
 task-verify dispute "$report_dir" AUD-003 --reason "Expected architectural exception ..."
 task-verify dispute "$report_dir" AUD-003 --withdraw
 ```
 
-Disputes are stored in `<report>/disputes.json` and rendered transparently under `## Disputed (manually waived)` in `report.md` and `report.json`. Once every remaining blocking audit/review finding is disputed and all required stages have run, the verdict flips to `PASS (manually verified)` (exit `0`), and subsequent reruns skip retesting already-disputed IDs. If Review or Calibration was skipped because an earlier stage failed, disputing those blockers moves the verdict to `INCOMPLETE` (`pending rerun after dispute`, exit `2`) until you rerun to execute the skipped stages. Preflight and calibration failures cannot be disputed.
+Disputes are stored in `<report>/disputes.json` and listed under `## Disputed (manually waived)` in `report.md` and `report.json`. When every remaining blocking audit/review finding is disputed and all required stages have run, the verdict becomes `PASS (manually verified)` (exit `0`), and later reruns skip retesting disputed IDs. If Review or Calibration was skipped because an earlier stage failed, disputing those blockers moves the verdict to `INCOMPLETE` (`pending rerun after dispute`, exit `2`) until you rerun to execute the skipped stages. Preflight and calibration failures cannot be disputed.

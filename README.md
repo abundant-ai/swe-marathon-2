@@ -27,9 +27,10 @@ keep the briefs under `steps/<step>/`. Authoring skills
 are in [resources/skills/](resources/skills/).
 
 For web or desktop tasks, see [how to write and grade GUI checks](cua/README.md).
-Ask your coding agent to use [local-qa](resources/skills/local-qa/SKILL.md)
-before upload and [cua-qa](resources/skills/cua-qa/SKILL.md) to investigate
-a GUI grade after a trial.
+Run [`task-verify check`](cua/cua_verifier/qa/README.md) for automated pre-trial
+verifier QA (deterministic and GUI tasks), ask your coding agent to use
+[local-qa](resources/skills/local-qa/SKILL.md) before upload, and use
+[cua-qa](resources/skills/cua-qa/SKILL.md) to investigate a GUI grade after a trial.
 
 ## Local setup and checks
 
