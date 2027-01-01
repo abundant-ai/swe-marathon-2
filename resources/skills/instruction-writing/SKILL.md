@@ -110,6 +110,25 @@ amount of reading reveals them:
 When no readable code defines the behaviour, as with a product built from
 nothing, the sections above apply in full: spell the behaviour out.
 
+## Black-box app rebuilds
+
+When the environment ships a runnable reference program locked down for black-box probing, that installed program and any shipped manuals, headers, or examples carry the behavioral detail — just like readable code does above. Write a brief specification of the required end-state, not prompt engineering or a recipe to help the solver pass (~60–80 lines, matching [openfoam-rebuild](../../../tasks/static/app_clone/openfoam-rebuild/instruction.md) and [kicad-rebuild](../../../tasks/static/app_clone/kicad-rebuild/instruction.md)).
+
+State only what probing the installed program cannot tell the candidate, plus constraints that are mechanistically required or prevent cheating:
+
+- **Top-level surfaces**: which user-facing surfaces are part of the task (for example CLI, HTTP/SSE server, C/Python library, TUI, GUI, or Web UI).
+- **Local exclusions and environment restrictions**: features intentionally disabled or out of scope compared to upstream (such as cloud tunnels, external plugins, or omitted optional libraries).
+- **Deliverable, build, runtime, and clean-room rules**: exact output paths, `compile.sh` build constraints, offline/read-only runtime rules, pre-build stripping rules, and which system libraries are allowed or forbidden.
+- **Matching tolerances**: which non-deterministic differences are allowed (such as paths, dates, generated IDs, unordered keys/items, or rendering/mesh noise).
+
+Avoid these overspecification patterns:
+
+- **Discoverable inventories**: do not list CLI subcommands, flags, HTTP routes, tool names, file formats, or GUI menus and dialogs that the candidate can discover by running `--help`, querying `/openapi.json`, opening the UI, or reading `/app/docs`.
+- **Step-by-step procedures and implementation prescriptions**: do not prescribe internal module boundaries, shared-server architectures, languages, command sequences, or algorithmic paths; if an expert engineer could satisfy the observable contract another way, leave it open.
+- **Test-suite mirroring**: do not copy specific graded scenarios, edge-case checklists, or rubric steps from `tests/` into `instruction.md`.
+- **Environment tool inventories**: do not list preinstalled runtimes, compilers, or CLI utilities unless granting an explicit clean-room exception or noting a non-obvious setup constraint such as `Xvfb`.
+- **Prompt-engineering and coaching filler**: do not hand-hold or tell the candidate how to pace its time or structure its own testing ("use the time thoroughly", "do not stop after a basic smoke test").
+
 ## Interface docstrings are part of the instruction
 
 The docstring of a function the candidate must implement is read as closely as
