@@ -36,6 +36,11 @@ for oracle_dir in "$task/experiment/oracle" "$task/solution"; do
 done
 chmod +x "$pkg/solution/solve.sh" "$pkg/tests/test.sh" "$pkg/tests/cua/cua_stage.sh" "$pkg/environment/timer.sh"
 
+if [ ! -f "$pkg/solution/opencode-src.tar.xz" ] || ! ls "$pkg/solution"/opencode-deps.tar.xz.* >/dev/null 2>&1; then
+  echo "ERROR: missing oracle archives (opencode-src.tar.xz / opencode-deps.tar.xz.*) in $pkg/solution" >&2
+  exit 1
+fi
+
 for forbidden in README.md checks scripts experiment; do
   if [ -e "$pkg/$forbidden" ]; then
     echo "ERROR: forbidden authoring path present in bundle: $pkg/$forbidden" >&2

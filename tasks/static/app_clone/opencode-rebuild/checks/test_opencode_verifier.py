@@ -2073,4 +2073,3 @@ def test_v18_audit_regressions(tmp_path: Path) -> None:
     os.mkfifo(fifo_dir / "opencode.db")
     f_exists, f_valid = _inspect_sqlite_db(fifo_home)
     assert f_exists is False and f_valid is False
-
