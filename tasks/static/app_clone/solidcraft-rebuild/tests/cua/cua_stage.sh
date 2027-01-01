@@ -146,7 +146,9 @@ setsid sh -c '
   printf "%s\n" "$$" > /cua/sub.sid
   chmod 600 /cua/sub.sid
   ns="$1"; shift
-  setpriv --reuid=10001 --regid=10001 --clear-groups $ns env -i \
+  PRL=""
+  command -v prlimit >/dev/null 2>&1 && PRL="prlimit --as=12884901888 --"
+  setpriv --reuid=10001 --regid=10001 --clear-groups $ns $PRL env -i \
     PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
     XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
     XDG_CACHE_HOME=/cua/home-sub/.cache XDG_RUNTIME_DIR=/cua/home-sub/xdg-rt \
@@ -452,6 +454,11 @@ rm -f "$UX/display_violation.log"
         echo "$(date -u +%T) pid $pid $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-200)" >> "$UX/display_violation.log"
       fi
     done
+    rss_kb=$(ps -u 10001 -o rss= 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    if [ "${rss_kb:-0}" -gt 10485760 ]; then
+      echo "$(date -u +%T) MEMORY_LIMIT_EXCEEDED uid=10001 rss_kb=$rss_kb (>10GiB); killing submission" >> "$LOGS/sub_solidcraft.log"
+      pkill -KILL -u 10001 2>/dev/null || true
+    fi
   done
 ) &
 watchdog=$!

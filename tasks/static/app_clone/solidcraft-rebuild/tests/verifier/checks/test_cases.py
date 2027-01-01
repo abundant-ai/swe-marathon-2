@@ -23,7 +23,7 @@ def test_cases(context: VerificationContext) -> CheckResult:
     metrics = {"deterministic": det, **summary["family_scores"]}
     return CheckResult(
         requirement="cases",
-        status="passed",
+        status="passed" if det == 1.0 else "failed",
         explanation=f"deterministic={det:.4f} ({summary['total_cases']} cases across {len(summary['family_scores'])} families)",
         metrics=metrics,
     )

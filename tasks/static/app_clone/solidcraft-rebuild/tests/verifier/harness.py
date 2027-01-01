@@ -1,6 +1,7 @@
 """Process, network-namespace, and folder housekeeping shared by checks (run as root)."""
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import shutil
@@ -106,6 +107,61 @@ def setarch_prefix() -> list[str]:
     except (OSError, subprocess.SubprocessError):
         pass
     return []
+
+
+@functools.lru_cache(maxsize=8)
+def prlimit_as_prefix(as_bytes: int) -> list[str]:
+    """Return ['prlimit', '--as=<bytes>', '--'] if supported by this platform, else []."""
+    if as_bytes <= 0 or shutil.which("prlimit") is None:
+        return []
+    cmd = ["prlimit", f"--as={int(as_bytes)}", "--"]
+    try:
+        r = subprocess.run([*cmd, "true"], capture_output=True, timeout=10, check=False)
+        if r.returncode == 0:
+            return cmd
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
+def _read_status_rss_bytes(pid_dir: Path) -> int:
+    try:
+        for line in (pid_dir / "status").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("VmRSS:"):
+                parts = line.split()
+                if len(parts) >= 2:
+                    return int(parts[1]) * 1024
+                return 0
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def uid_rss_bytes(uid: int) -> int:
+    """Return total resident memory (bytes) across all Linux /proc processes owned by uid."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return 0
+    total = 0
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+        except OSError:
+            continue
+        total += _read_status_rss_bytes(entry)
+    return total
+
+
+def proc_rss_bytes(pid: int) -> int:
+    """Return resident memory (bytes) for a single Linux /proc PID (0 if unavailable)."""
+    return _read_status_rss_bytes(Path("/proc") / str(pid))
 
 
 def netns_works(uid: int) -> bool:

@@ -34,12 +34,22 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .compare import _ensure_private_cmp_root, compare_output_file, extract_urdf_mesh_refs
 from .contracts import EvaluationError, VerificationContext
-from .harness import NETNS, kill_user, netns_works, reset_shared_paths, setarch_prefix
+from .harness import (
+    NETNS,
+    kill_user,
+    netns_works,
+    prlimit_as_prefix,
+    proc_rss_bytes,
+    reset_shared_paths,
+    setarch_prefix,
+    uid_rss_bytes,
+)
 
 _ORIG_COMPARE_OUTPUT_FILE = compare_output_file
 
@@ -524,6 +534,9 @@ class _IsolatedXvfb:
 
 
 MAX_STREAM_BYTES = 32 * 1024 * 1024  # 32 MiB per stdout/stderr stream (fits 14.6 MB commands --schemas, stops runaway dumps)
+SUB_MAX_RSS_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB per submission worker UID (4 workers <= 16 GiB << 32 GiB sandbox)
+SUB_MAX_AS_BYTES = 12 * 1024 * 1024 * 1024  # 12 GiB virtual address space cap (>2x gold peak VSZ, stops instant OOM bombs)
+RSS_POLL_INTERVAL_S = 0.2
 
 
 def _run_bounded_proc(
@@ -536,11 +549,16 @@ def _run_bounded_proc(
     stdout_path: Path | None = None,
     stderr_path: Path | None = None,
     max_bytes: int = MAX_STREAM_BYTES,
+    max_rss_bytes: int | None = None,
+    rss_uid: int | None = None,
+    rss_fn: Callable[[], int] | None = None,
 ) -> tuple[int, bool, bool, bytes, bytes]:
-    """Execute cmd with nonblocking bounded stdout/stderr capture (spooling directly to disk when paths given).
+    """Execute cmd with nonblocking bounded stdout/stderr capture and optional RSS memory enforcement.
 
     Returns (rc, timed_out, overflowed, stdout_bytes, stderr_bytes). When stdout_path/stderr_path are given,
     bytes are spooled directly to disk in 64 KiB chunks so memory stays O(64 KiB) even under tight RLIMIT_AS.
+    When max_rss_bytes is set and exceeded, the process group (and rss_uid if given) is SIGKILLed and rc=137
+    is returned cleanly without crashing the grading sandbox.
     """
     proc = subprocess.Popen(
         cmd,
@@ -571,8 +589,18 @@ def _run_bounded_proc(
     read_fds = {out_fd, err_fd}
     timed_out = False
     overflowed = False
+    oom_killed = False
+    oom_observed = 0
     rc = -1
     end_t = time.monotonic() + max(0.01, timeout_s)
+    next_rss_t = 0.0
+
+    def _current_rss() -> int:
+        if rss_fn is not None:
+            return int(rss_fn())
+        if rss_uid is not None:
+            return uid_rss_bytes(rss_uid)
+        return proc_rss_bytes(proc.pid)
 
     def _kill_proc() -> None:
         try:
@@ -582,10 +610,28 @@ def _run_bounded_proc(
                 proc.kill()
             except OSError:
                 pass
+        if rss_uid is not None:
+            kill_user(rss_uid)
         try:
             proc.wait(timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             pass
+
+    def _check_rss() -> bool:
+        nonlocal oom_killed, oom_observed, next_rss_t
+        if max_rss_bytes is None or max_rss_bytes <= 0:
+            return False
+        now = time.monotonic()
+        if now < next_rss_t:
+            return False
+        next_rss_t = now + RSS_POLL_INTERVAL_S
+        cur = _current_rss()
+        if cur > max_rss_bytes:
+            oom_killed = True
+            oom_observed = cur
+            _kill_proc()
+            return True
+        return False
 
     try:
         while read_fds or in_fd is not None:
@@ -593,6 +639,8 @@ def _run_bounded_proc(
             if rem <= 0.0:
                 timed_out = True
                 _kill_proc()
+                break
+            if _check_rss():
                 break
             w_list = [in_fd] if in_fd is not None else []
             r_ready, w_ready, _ = select.select(list(read_fds), w_list, [], min(0.1, rem))
@@ -646,6 +694,13 @@ def _run_bounded_proc(
                 err_fh.write(b"\nTIMEOUT\n")
             else:
                 err_chunks.append(b"\nTIMEOUT\n")
+        elif oom_killed:
+            rc = 137
+            msg = f"\nMEMORY_LIMIT_EXCEEDED ({oom_observed} > {max_rss_bytes} bytes)\n".encode()
+            if err_fh is not None:
+                err_fh.write(msg)
+            else:
+                err_chunks.append(msg)
         elif overflowed:
             rc = 125
             msg = f"\nOUTPUT_LIMIT_EXCEEDED ({max_bytes} bytes)\n".encode()
@@ -654,17 +709,30 @@ def _run_bounded_proc(
             else:
                 err_chunks.append(msg)
         else:
-            rem = max(0.05, end_t - time.monotonic())
-            try:
-                rc = proc.wait(timeout=rem)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                rc = 124
-                _kill_proc()
-                if err_fh is not None:
-                    err_fh.write(b"\nTIMEOUT\n")
-                else:
-                    err_chunks.append(b"\nTIMEOUT\n")
+            while True:
+                polled = proc.poll()
+                if polled is not None:
+                    rc = polled
+                    break
+                rem = end_t - time.monotonic()
+                if rem <= 0.0:
+                    timed_out = True
+                    rc = 124
+                    _kill_proc()
+                    if err_fh is not None:
+                        err_fh.write(b"\nTIMEOUT\n")
+                    else:
+                        err_chunks.append(b"\nTIMEOUT\n")
+                    break
+                if _check_rss():
+                    rc = 137
+                    msg = f"\nMEMORY_LIMIT_EXCEEDED ({oom_observed} > {max_rss_bytes} bytes)\n".encode()
+                    if err_fh is not None:
+                        err_fh.write(msg)
+                    else:
+                        err_chunks.append(msg)
+                    break
+                time.sleep(min(0.1, rem))
     finally:
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
@@ -754,10 +822,13 @@ def _run_case_once(
     if uid is not None and netns_works(uid):
         prefix.extend(NETNS)
     prefix.extend(arch_wrap)
+    if uid is not None:
+        prefix.extend(prlimit_as_prefix(SUB_MAX_AS_BYTES))
 
     who: dict[str, Any] = {}
     if uid is not None:
         who = {"user": uid, "group": uid, "extra_groups": []}
+    rss_limit = SUB_MAX_RSS_BYTES if uid is not None else None
 
     kind = spec["kind"]
     t0 = time.monotonic()
@@ -788,6 +859,8 @@ def _run_case_once(
                 stdin_bytes=stdin_bytes,
                 stdout_path=stdout_path,
                 stderr_path=stderr_path,
+                max_rss_bytes=rss_limit,
+                rss_uid=uid,
             )
         elif kind in ("shell", "gui"):
             script = _expand(spec["script"], run_case_dir, work_dir, assets_dir)
@@ -798,6 +871,8 @@ def _run_case_once(
                 timeout_s=eff_timeout,
                 stdout_path=stdout_path,
                 stderr_path=stderr_path,
+                max_rss_bytes=rss_limit,
+                rss_uid=uid,
             )
         else:
             raise EvaluationError(f"unsupported case kind: {kind}")

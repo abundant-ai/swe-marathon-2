@@ -4262,3 +4262,95 @@ def test_round56_step_typed_select_area_measure_and_conflicting_dim_units(tmp_pa
     p_m = tmp_path / "ok56_metre.step"
     p_m.write_text(step_ok.replace(".MILLI.,.METRE.", "$,.METRE."), encoding="utf-8")
     assert validate_step_file(p_m)[0]
+
+
+def test_v15_submission_rss_guard_and_check_status_reporting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from verifier.checks import test_cases as tc_mod
+    from verifier.checks import test_gui_rubric as tgr_mod
+    from verifier.contracts import VerificationContext
+    from verifier.grade import _run_bounded_proc
+
+    # 1. Active child exceeding max_rss_bytes is cleanly SIGKILLed with rc=137 and MEMORY_LIMIT_EXCEEDED
+    err_p = tmp_path / "oom_open.err"
+    rc, timed_out, ovf, _, _ = _run_bounded_proc(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        env=dict(os.environ),
+        who={},
+        timeout_s=10.0,
+        stderr_path=err_p,
+        max_rss_bytes=1024,
+        rss_fn=lambda: 4096,
+    )
+    assert rc == 137
+    assert not timed_out and not ovf
+    assert "MEMORY_LIMIT_EXCEEDED" in err_p.read_text(encoding="utf-8")
+
+    # 2. Child that closes stdout/stderr early and then balloons memory is still caught in wait loop
+    err_closed = tmp_path / "oom_closed.err"
+    calls = {"n": 0}
+
+    def _late_spike() -> int:
+        calls["n"] += 1
+        return 4096 if calls["n"] >= 2 else 512
+
+    rc2, timed_out2, ovf2, _, _ = _run_bounded_proc(
+        [sys.executable, "-c", "import os, time; os.close(1); os.close(2); time.sleep(30)"],
+        env=dict(os.environ),
+        who={},
+        timeout_s=10.0,
+        stderr_path=err_closed,
+        max_rss_bytes=1024,
+        rss_fn=_late_spike,
+    )
+    assert rc2 == 137
+    assert not timed_out2 and not ovf2
+    assert "MEMORY_LIMIT_EXCEEDED" in err_closed.read_text(encoding="utf-8")
+
+    # 3. test_cases and test_gui_rubric report status="failed" for partial scores and "passed" for 1.0
+    out_d = tmp_path / "out"
+    out_d.mkdir()
+    ctx = VerificationContext(
+        app=tmp_path,
+        data=tmp_path,
+        gold=tmp_path,
+        here=tmp_path,
+        output=out_d,
+        run=tmp_path / "run",
+        uid=10001,
+        workers=1,
+        build_timeout=60,
+        grade_timeout=60,
+        cua_timeout=60,
+    )
+    monkeypatch.setattr(
+        tc_mod,
+        "grade_all",
+        lambda _c: {"total_cases": 10, "deterministic": 0.0508, "family_scores": {"family/a": 0.0508}},
+    )
+    res_low = tc_mod.test_cases(ctx)
+    assert res_low.status == "failed"
+    assert res_low.metrics["deterministic"] == pytest.approx(0.0508)
+
+    monkeypatch.setattr(
+        tc_mod,
+        "grade_all",
+        lambda _c: {"total_cases": 10, "deterministic": 1.0, "family_scores": {"family/a": 1.0}},
+    )
+    res_ok = tc_mod.test_cases(ctx)
+    assert res_ok.status == "passed"
+
+    stage = tmp_path / "cua" / "cua_stage.sh"
+    stage.parent.mkdir(parents=True)
+    stage.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    ux_dir = out_d / "ux"
+    ux_dir.mkdir()
+    (ux_dir / "reward.json").write_text(json.dumps({"reward": 0.3462}), encoding="utf-8")
+    g_low = tgr_mod.test_gui_rubric(ctx)
+    assert g_low.status == "failed"
+    assert g_low.metrics["cua"] == pytest.approx(0.3462)
+
+    (ux_dir / "reward.json").write_text(json.dumps({"reward": 1.0}), encoding="utf-8")
+    g_ok = tgr_mod.test_gui_rubric(ctx)
+    assert g_ok.status == "passed"

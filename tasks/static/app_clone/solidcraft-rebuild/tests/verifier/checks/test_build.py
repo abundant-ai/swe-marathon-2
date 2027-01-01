@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..contracts import CheckResult, VerificationContext
-from ..harness import NETNS, clean_world_tmp, kill_user, netns_works
+from ..harness import NETNS, clean_world_tmp, kill_user, netns_works, uid_rss_bytes
 from ..source import (
     Uninspectable,
     check_binaries,
@@ -22,6 +22,7 @@ from ..source import (
 
 PROGRAMS = ("bin/solidcraft", "bin/solidcraft-cli")
 MAX_BUILD_LOG = 16 * 1024 * 1024
+BUILD_MAX_RSS_BYTES = 24 * 1024 * 1024 * 1024  # 24 GiB cap across build UID (leaves 8 GiB headroom on 32 GiB sandbox)
 
 
 def real_file(app: Path, p: Path, executable: bool) -> bool:
@@ -105,7 +106,9 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                 written = 0
                 truncated = False
                 timed_out = False
+                oom_killed = False
                 deadline = time.monotonic() + float(context.build_timeout)
+                next_rss_t = 0.0
                 assert proc.stdout is not None
                 fd = proc.stdout.fileno()
                 os.set_blocking(fd, False)
@@ -113,10 +116,17 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                 try:
                     eof = False
                     while not eof:
-                        rem = deadline - time.monotonic()
+                        now = time.monotonic()
+                        rem = deadline - now
                         if rem <= 0.0:
                             timed_out = True
                             break
+                        if now >= next_rss_t:
+                            next_rss_t = now + 0.5
+                            if uid_rss_bytes(uid) > BUILD_MAX_RSS_BYTES:
+                                oom_killed = True
+                                log.write(b"\n[build aborted: memory limit exceeded]\n")
+                                break
                         wait_s = min(0.2, rem)
                         rlist, _, _ = select.select([fd], [], [], wait_s)
                         if rlist:
@@ -158,24 +168,42 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                                     log.write(b"\n[build.log truncated at 16 MiB]\n")
                                     truncated = True
                             break
-                    if timed_out:
+                    if timed_out or oom_killed:
                         try:
                             proc.kill()
                         except OSError:
                             pass
                         kill_user(uid)
                     else:
-                        rem = max(0.0, deadline - time.monotonic())
-                        try:
-                            rc = proc.wait(timeout=rem)
-                        except subprocess.TimeoutExpired:
-                            timed_out = True
-                            try:
-                                proc.kill()
-                            except OSError:
-                                pass
-                            kill_user(uid)
-                            rc = -1
+                        while True:
+                            polled = proc.poll()
+                            if polled is not None:
+                                rc = polled
+                                break
+                            now = time.monotonic()
+                            rem = deadline - now
+                            if rem <= 0.0:
+                                timed_out = True
+                                try:
+                                    proc.kill()
+                                except OSError:
+                                    pass
+                                kill_user(uid)
+                                rc = -1
+                                break
+                            if now >= next_rss_t:
+                                next_rss_t = now + 0.5
+                                if uid_rss_bytes(uid) > BUILD_MAX_RSS_BYTES:
+                                    oom_killed = True
+                                    log.write(b"\n[build aborted: memory limit exceeded]\n")
+                                    try:
+                                        proc.kill()
+                                    except OSError:
+                                        pass
+                                    kill_user(uid)
+                                    rc = -1
+                                    break
+                            time.sleep(min(0.2, rem))
                 finally:
                     try:
                         proc.stdout.close()
@@ -191,7 +219,9 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                         proc.wait(timeout=2)
                     except (subprocess.TimeoutExpired, OSError):
                         pass
-                if timed_out:
+                if oom_killed:
+                    ok, why = False, "compile.sh exceeded memory limit"
+                elif timed_out:
                     ok, why = False, "compile.sh timed out"
                 else:
                     ok, why = rc == 0, f"compile.sh exit {rc}"

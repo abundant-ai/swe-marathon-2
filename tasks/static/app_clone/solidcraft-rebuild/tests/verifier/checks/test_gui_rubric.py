@@ -39,7 +39,7 @@ def test_gui_rubric(context: VerificationContext) -> CheckResult:
         context.report["cua_display_violation"] = True
     return CheckResult(
         requirement="gui_rubric",
-        status="passed",
+        status="passed" if score == 1.0 else "failed",
         explanation=f"cua={score:.4f}",
         metrics={"cua": score},
     )
