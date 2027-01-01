@@ -1,0 +1,25 @@
+{
+ "kind": "cosmoopt",
+ "keywords": "PM7 PRECISE EF GNORM=0.01 UHF DOUBLET EPS=4.81 AUX(PRECISION=9) NOINTER XYZ",
+ "elements": [
+  "O",
+  "H"
+ ],
+ "heat_of_formation": 5.07402409811769,
+ "ionization_potential": 11.288486010957,
+ "dipole": 1.56256526996208,
+ "area": 39.7946023932274,
+ "volume": 23.2364462328286,
+ "optimized_geometry": [
+  -0.0736061472313,
+  0.0073316558847,
+  0.0168065779068,
+  -0.0748953530427,
+  -0.0034692861584,
+  0.9873259734588
+ ],
+ "atom_charges": [
+  -0.2880838670072,
+  0.28808386700719
+ ]
+}

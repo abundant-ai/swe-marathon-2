@@ -1,4 +1,5 @@
 FROM python:3.11-slim-bookworm
+# Build context: the task directory's mopac-src/ (dev only since version 51; the agent image ships no source).
 RUN apt-get update && apt-get install -y --no-install-recommends gfortran cmake make libopenblas-dev liblapack-dev && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir numpy==1.26.4 scipy==1.13.1
 COPY mopac-src /src/mopac

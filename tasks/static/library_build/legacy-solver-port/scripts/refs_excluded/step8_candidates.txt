@@ -1,0 +1,157 @@
+Area 8 (configuration interaction and excited states): candidates that were generated and not used. Written from the generation log of
+scripts/make_step8.py (2026-12-04); only candidate names, keywords, reasons and the measured rotation spreads are listed (no reference values).
+
+Rule: a candidate is dropped when the original program fails, stops ("DEGENERATE ENERGY LEVELS DETECTED IN MECI") or has to switch on its
+fallback convergers ("ALL CONVERGERS ARE NOW FORCED ON"); when the state is not well defined (the selected root is degenerate or within 0.05 eV
+of the next state, two of the ten listed states are closer than 5e-3 eV, a state has no pure spin, or the root or the spectrum changes when the
+job is rerun with NOSYM, i.e. when the original's point-group analysis decides how states are counted); or when its own result moves under
+rotation + translation of the input by more than half the area tolerance (heat 2e-3 -> 1e-3, charges 5e-4 -> 2.5e-4, IP 5e-4 -> 2.5e-4,
+dipole 2e-3 -> 1e-3, state energies 5e-4 -> 2.5e-4 eV), the multiplicities, the number of configurations or the root differ between the rotated copies,
+or the repeated runs (same input; one OpenMP thread) are not identical. Finding: no candidate was dropped by the NOSYM test (the point-group analysis
+never changed the root among the candidates that passed the other checks), and the repeated and one-thread runs were identical to 2e-11.
+
+The candidates are 1 or 2 jobs per molecule as a neutral species plus (probability 0.7) one as a cation or anion; 64 molecules were built, 173 candidates.
+
+DROPPED (36)
+  ci_acetonitrile_c42                    C.I.=(4,1)                         not a well-defined state: states 9 and 10 are 3.0e-03 eV apart
+  ci_acetylene_c2t                       C.I.=2 TRIPLET                     reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_acetylene_o22c6t2                   OPEN(2,2) C.I.=6 TRIPLET ROOT=2    not a well-defined state: selected root is degenerate (2 states within 0.01 eV); states 2 and 3 are 7.4e-04 eV apart; next state is 0.001 eV above the root
+  ci_acrolein_o22c6r3                    OPEN(2,2) C.I.=6 ROOT=3            moves under rotation by more than half the tolerance: heat_of_formation (worst rotation spread: heat 1.3e-03, charges 5.8e-05, IP 8.9e-06, dipole 7.5e-05, state 5.6e-05, excit 9.2e-05, spectrum 1.5e-04)
+  ci_acrylonitrile_c4r3                  C.I.=4 SINGLET ROOT=3              moves under rotation by more than half the tolerance: heat_of_formation (worst rotation spread: heat 2.1e-03, charges 1.9e-04, IP 1.2e-04, dipole 1.6e-04, state 8.9e-05, excit 6.9e-05, spectrum 1.9e-04)
+  ci_amino_radical_c62_p                 C.I.=(6,2)                         reference run: no aux: NUMBER OF M.O.s REQUESTED IN C.I. IS GREATER THAN THE NUMBER OF ORBITALS JOB ENDED NORMALLY 
+  ci_carbon_dioxide_o22c4                OPEN(2,2) C.I.=4                   not a well-defined state: states 7 and 8 are 4.3e-05 eV apart
+  ci_carbonyl_fluoride_c3_m              C.I.=3                             moves under rotation by more than half the tolerance: state_energies (worst rotation spread: heat 2.3e-04, charges 4.0e-05, IP 9.6e-07, dipole 4.2e-05, state 1.0e-05, excit 0.0e+00, spectrum 2.6e-04)
+  ci_chloroform_c3_m                     C.I.=3                             moves under rotation by more than half the tolerance: state_energies (worst rotation spread: heat 2.8e-05, charges 3.8e-06, IP 1.0e-04, dipole 4.4e-06, state 1.2e-06, excit 0.0e+00, spectrum 2.9e-04)
+  ci_chloroform_o22c6r3                  OPEN(2,2) C.I.=6 ROOT=3            not a well-defined state: selected root is degenerate (2 states within 0.01 eV); states 3 and 4 are 3.7e-03 eV apart; next state is 0.004 eV above the root
+  ci_diazomethane_c62r2                  C.I.=(6,2) SINGLET ROOT=2          not a well-defined state: next state is 0.034 eV above the root
+  ci_difluoromethane_c4                  C.I.=4                             moves under rotation by more than half the tolerance: state_energies (worst rotation spread: heat 2.6e-05, charges 2.3e-04, IP 7.2e-05, dipole 3.1e-04, state 1.4e-06, excit 0.0e+00, spectrum 3.6e-04)
+  ci_ethanethiol_radical_o11c3           OPEN(1,1) C.I.=3                   not a well-defined state: next state is 0.011 eV above the root
+  ci_formate_o11c5q                      OPEN(1,1) C.I.=5 QUARTET           moves under rotation by more than half the tolerance: state_energies (worst rotation spread: heat 6.5e-05, charges 7.4e-06, IP 1.2e-05, dipole 5.1e-05, state 2.7e-06, excit 0.0e+00, spectrum 2.6e-04)
+  ci_hydrogen_cyanide_c4                 C.I.=4                             reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_hydrogen_cyanide_c5q_m              C.I.=5 QUARTET                     not a well-defined state: selected root is degenerate (2 states within 0.01 eV); point group C*v has degenerate irreps; hidden degenerate manifold in the table; states 1 and 2 are 2.2e-04 eV apart; next state is 0.000 eV above the root
+  ci_hydrogen_sulfide_c4r3               C.I.=4 SINGLET ROOT=3              moves under rotation by more than half the tolerance: heat_of_formation,state_energy,excitation_energy,state_energies (worst rotation spread: heat 1.0e-02, charges 6.0e-05, IP 1.3e-05, dipole 1.8e-04, state 4.5e-04, excit 4.5e-04, spectrum 4.5e-04)
+  ci_hypochlorous_acid_o22c6r3           OPEN(2,2) C.I.=6 ROOT=3            reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_methane_c6r4                        C.I.=6 SINGLET ROOT=4              not a well-defined state: states 6 and 7 are 3.3e-03 eV apart
+  ci_methoxy_o22c6r3_m                   OPEN(2,2) C.I.=6 ROOT=3            moves under rotation by more than half the tolerance: heat_of_formation (worst rotation spread: heat 1.5e-03, charges 2.0e-05, IP 3.3e-06, dipole 3.0e-05, state 6.4e-05, excit 8.4e-05, spectrum 8.4e-05)
+  ci_methyl_fluoride_c2t                 C.I.=2 TRIPLET                     moves under rotation by more than half the tolerance: heat_of_formation (worst rotation spread: heat 1.2e-03, charges 1.0e-04, IP 5.6e-05, dipole 5.1e-05, state 5.3e-05, excit 0.0e+00, spectrum 0.0e+00)
+  ci_methyl_formate_o22c4                OPEN(2,2) C.I.=4                   not a well-defined state: states 3 and 4 are 1.8e-03 eV apart
+  ci_methylene_c4                        C.I.=4                             not a well-defined state: states 2 and 3 are 2.2e-04 eV apart
+  ci_methylene_c42                       C.I.=(4,1)                         not a well-defined state: states 2 and 3 are 2.5e-05 eV apart
+  ci_methylthiyl_radical_c4t2_p          C.I.=4 TRIPLET ROOT=2              moves under rotation by more than half the tolerance: heat_of_formation,atom_charges,state_energy,excitation_energy,state_energies (worst rotation spread: heat 8.6e-03, charges 2.6e-04, IP 1.5e-04, dipole 3.9e-04, state 2.7e-04, excit 3.7e-04, spectrum 7.5e-04)
+  ci_nitrite_o11c3                       OPEN(1,1) C.I.=3                   reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_nitrogen_dioxide_o11c3              OPEN(1,1) C.I.=3                   moves under rotation by more than half the tolerance: state_energies (worst rotation spread: heat 4.5e-04, charges 1.1e-05, IP 4.6e-05, dipole 8.9e-05, state 2.0e-05, excit 0.0e+00, spectrum 3.3e-04)
+  ci_nitrogen_dioxide_o11c4              OPEN(1,1) C.I.=4                   reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_nitromethane_o11c3d2_m              OPEN(1,1) C.I.=3 DOUBLET ROOT=2    not a well-defined state: selected root is degenerate (2 states within 0.01 eV); hidden degenerate manifold in the table
+  ci_ozone_c62                           C.I.=(6,2)                         reference run: no aux: NUMBER OF M.O.s REQUESTED IN C.I. IS GREATER THAN THE NUMBER OF ORBITALS JOB ENDED NORMALLY 
+  ci_sulfur_dioxide_c4q                  C.I.=4 QUINTET                     reference run: incomplete aux: JOB STOPPED. TO CONTINUE, SPECIFY "GEO-OK". JOB ENDED NORMALLY 
+  ci_sulfur_dioxide_o11c5q_p             OPEN(1,1) C.I.=5 QUARTET           not a well-defined state: states 2 and 3 are 2.6e-05 eV apart
+  ci_thioformaldehyde_c3r2_p             C.I.=3 ROOT=2                      not a well-defined state: states 3 and 4 are 3.0e-03 eV apart
+  ci_vinyl_fluoride_c3                   C.I.=3                             moves under rotation by more than half the tolerance: atom_charges,state_energies (worst rotation spread: heat 3.8e-04, charges 5.0e-04, IP 2.7e-05, dipole 3.3e-04, state 1.7e-05, excit 0.0e+00, spectrum 3.5e-04)
+  ci_vinyl_fluoride_c4t2                 C.I.=4 TRIPLET ROOT=2              moves under rotation by more than half the tolerance: atom_charges,dipole,state_energies (worst rotation spread: heat 4.7e-04, charges 5.2e-04, IP 1.5e-05, dipole 1.3e-03, state 2.0e-05, excit 2.1e-05, spectrum 7.2e-04)
+  ci_water_c42                           C.I.=(4,1)                         reference run: no aux: NUMBER OF M.O.s REQUESTED IN C.I. IS GREATER THAN THE NUMBER OF ORBITALS JOB ENDED NORMALLY 
+
+PASSED EVERY CHECK AND NOT SELECTED (95; the sets are 6 visible and 36 other cases, with one case per molecule, no molecule both visible and in the other set)
+  ci_acetaldehyde_o11c3d2_p              OPEN(1,1) C.I.=3 DOUBLET ROOT=2
+  ci_acetaldehyde_o22c6r3                OPEN(2,2) C.I.=6 ROOT=3
+  ci_acetone_c5q_m                       C.I.=5 QUARTET
+  ci_acetone_c5t                         C.I.=5 TRIPLET
+  ci_acetonitrile_c63t                   C.I.=(6,3) TRIPLET
+  ci_acetonitrile_o11c3r2_p              OPEN(1,1) C.I.=3 ROOT=2
+  ci_acetylene_c3_p                      C.I.=3
+  ci_acrolein_c6t                        C.I.=6 TRIPLET
+  ci_acrylonitrile_c4                    C.I.=4
+  ci_allyl_radical_c3                    C.I.=3
+  ci_allyl_radical_c6r2_m                C.I.=6 SINGLET ROOT=2
+  ci_amino_radical_o11c5                 OPEN(1,1) C.I.=5
+  ci_ammonia_c6r4                        C.I.=6 SINGLET ROOT=4
+  ci_butadiene_c2                        C.I.=2
+  ci_carbon_dioxide_c6t                  C.I.=6 TRIPLET
+  ci_carbon_dioxide_o11c3r2_p            OPEN(1,1) C.I.=3 ROOT=2
+  ci_carbonyl_fluoride_c6r4              C.I.=6 SINGLET ROOT=4
+  ci_diazomethane_c4r2                   C.I.=4 SINGLET ROOT=2
+  ci_dichloromethane_c6t2                C.I.=6 TRIPLET ROOT=2
+  ci_difluoromethane_c2                  C.I.=2
+  ci_difluoromethane_o11_m               OPEN(1,1)
+  ci_dimethyl_ether_biradt               BIRAD TRIPLET
+  ci_dimethyl_sulfide_c4r3               C.I.=4 SINGLET ROOT=3
+  ci_dimethyl_sulfide_o22s               OPEN(2,2) SINGLET
+  ci_ethanethiol_radical_o11c3r3         OPEN(1,1) C.I.=3 ROOT=3
+  ci_ethanol_c2                          C.I.=2
+  ci_ethanol_c3                          C.I.=3
+  ci_ethyl_radical_c2_m                  C.I.=2
+  ci_ethyl_radical_o11c3r2               OPEN(1,1) C.I.=3 ROOT=2
+  ci_ethylene_o22s                       OPEN(2,2) SINGLET
+  ci_formaldehyde_c3_m                   C.I.=3
+  ci_formaldehyde_o22c4                  OPEN(2,2) C.I.=4
+  ci_formaldoxime_c3                     C.I.=3
+  ci_formaldoxime_o22c4                  OPEN(2,2) C.I.=4
+  ci_formamide_birad                     BIRAD
+  ci_formamide_o11c3r2_m                 OPEN(1,1) C.I.=3 ROOT=2
+  ci_formate_c3                          C.I.=3
+  ci_formic_acid_c3r2_m                  C.I.=3 ROOT=2
+  ci_formic_acid_c62r2                   C.I.=(6,2) SINGLET ROOT=2
+  ci_formyl_fluoride_c3                  C.I.=3
+  ci_formyl_fluoride_c63t                C.I.=(6,3) TRIPLET
+  ci_formyl_radical_o11c3                OPEN(1,1) C.I.=3
+  ci_formyl_radical_o11c3r3              OPEN(1,1) C.I.=3 ROOT=3
+  ci_hydrazine_exci                      EXCI
+  ci_hydrazoic_acid_birad                BIRAD
+  ci_hydrazoic_acid_c3r2_p               C.I.=3 ROOT=2
+  ci_hydrogen_cyanide_c4r2               C.I.=4 SINGLET ROOT=2
+  ci_hydrogen_sulfide_o22s               OPEN(2,2) SINGLET
+  ci_hydroperoxyl_o11c3                  OPEN(1,1) C.I.=3
+  ci_hydroperoxyl_o22c6t2_p              OPEN(2,2) C.I.=6 TRIPLET ROOT=2
+  ci_hydroxylamine_c5t                   C.I.=5 TRIPLET
+  ci_hydroxylamine_o11c4_m               OPEN(1,1) C.I.=4
+  ci_hydroxymethyl_radical_c63t_m        C.I.=(6,3) TRIPLET
+  ci_hydroxymethyl_radical_o11c3         OPEN(1,1) C.I.=3
+  ci_hypochlorous_acid_o11c4_p           OPEN(1,1) C.I.=4
+  ci_isocyanic_acid_o11c5_m              OPEN(1,1) C.I.=5
+  ci_isocyanic_acid_o22t                 OPEN(2,2) TRIPLET
+  ci_ketene_c3_p                         C.I.=3
+  ci_ketene_o22c4r2                      OPEN(2,2) C.I.=4 ROOT=2
+  ci_methane_c4r3                        C.I.=4 SINGLET ROOT=3
+  ci_methanethiol_o11c3r2_p              OPEN(1,1) C.I.=3 ROOT=2
+  ci_methanethiol_o22c4r2                OPEN(2,2) C.I.=4 ROOT=2
+  ci_methanol_c3                         C.I.=3
+  ci_methanol_o22c4t                     OPEN(2,2) C.I.=4 TRIPLET
+  ci_methoxy_o11c3r3                     OPEN(1,1) C.I.=3 ROOT=3
+  ci_methyl_chloride_c2t                 C.I.=2 TRIPLET
+  ci_methyl_chloride_o11_p               OPEN(1,1)
+  ci_methyl_fluoride_c3r2_m              C.I.=3 ROOT=2
+  ci_methyl_formate_c53_m                C.I.=(5,2)
+  ci_methyl_radical_o11c3                OPEN(1,1) C.I.=3
+  ci_methyl_radical_o11c4                OPEN(1,1) C.I.=4
+  ci_methylamine_c4q                     C.I.=4 QUINTET
+  ci_methylamine_o22c4t                  OPEN(2,2) C.I.=4 TRIPLET
+  ci_methylene_o11c3r2_m                 OPEN(1,1) C.I.=3 ROOT=2
+  ci_methylenimine_c3_m                  C.I.=3
+  ci_methylenimine_c4r2                  C.I.=4 SINGLET ROOT=2
+  ci_methylenimine_o22c6t2               OPEN(2,2) C.I.=6 TRIPLET ROOT=2
+  ci_methylthiyl_radical_o11c3r2         OPEN(1,1) C.I.=3 ROOT=2
+  ci_nitrite_c4t2_m                      C.I.=4 TRIPLET ROOT=2
+  ci_nitrite_c5q                         C.I.=5 QUARTET
+  ci_nitromethane_o22                    OPEN(2,2)
+  ci_nitrous_acid_o11c5r3_m              OPEN(1,1) C.I.=5 DOUBLET ROOT=3
+  ci_nitrous_acid_o22c4r2                OPEN(2,2) C.I.=4 ROOT=2
+  ci_propene_o11c3r2_p                   OPEN(1,1) C.I.=3 ROOT=2
+  ci_propene_o22s                        OPEN(2,2) SINGLET
+  ci_sulfur_monoxide_dioxide_biradt      BIRAD TRIPLET
+  ci_sulfur_monoxide_dioxide_c4r2        C.I.=4 SINGLET ROOT=2
+  ci_sulfur_monoxide_dioxide_o11_p       OPEN(1,1)
+  ci_thioformaldehyde_c2t                C.I.=2 TRIPLET
+  ci_vinyl_chloride_c2                   C.I.=2
+  ci_vinyl_chloride_c2t                  C.I.=2 TRIPLET
+  ci_vinyl_chloride_o11c3r2_m            OPEN(1,1) C.I.=3 ROOT=2
+  ci_vinyl_radical_o11c5                 OPEN(1,1) C.I.=5
+  ci_vinyl_radical_o22s_m                OPEN(2,2) SINGLET
+  ci_water_c3_p                          C.I.=3
+
+Not part of the area, and why:
+  - gradients, optimizations and FORCE together with C.I., ESR, MICROS, CIS/CISD/CISDT/PECI and a root labelled by its symmetry (ROOT=2A1): not tried (the labelled root depends on the original's
+    point-group analysis, which the solver does not need elsewhere in this area);
+  - UHF with C.I.: the original does not allow it ("C.I. NOT ALLOWED WITH UHF");
+  - active spaces above 6 M.O.s: C.I.=8 on a 22-electron molecule (4900 configurations) had not finished after 4 minutes of the original's CPU time and was stopped;
+  - molecules with degenerate frontier orbitals: the candidates that hit this are in the dropped list (acetylene, hydrogen cyanide: the original stops or the root is degenerate; methane, chloroform: states closer than 5e-3 eV);
+    diatomics and symmetric tops were not tried;
+  - COSMO and elements with d orbitals together with C.I.: not tried.

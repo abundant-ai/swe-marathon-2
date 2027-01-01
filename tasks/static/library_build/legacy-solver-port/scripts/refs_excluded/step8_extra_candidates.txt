@@ -1,0 +1,7 @@
+# step 8 (area 8) extra candidates: BIRAD-only and EXCI jobs (scripts/make_step8.py, argument extra), 32 candidates screened 2026-12-05 with the rules of the first list.
+# Names and reasons only.
+ci_acetylene_birad: reference run: output flags: CONVERGERS ARE NOW FORCED ON
+ci_acetylene_exci: reference run: output flags: CONVERGERS ARE NOW FORCED ON
+ci_methylene_birad: not a well-defined state: selected root is degenerate (2 states within 0.01 eV); states 2 and 3 are 4.8e-05 eV apart; next state is 0.000 eV above the root
+ci_methylene_exci: not a well-defined state: states 2 and 3 are 1.2e-05 eV apart
+# 28 of 32 passed; 3 BIRAD cases became hidden cases, 1 EXCI case the public example ci_methylenimine_exci, the others pass and are not used. The reference solver also passes all 28.
