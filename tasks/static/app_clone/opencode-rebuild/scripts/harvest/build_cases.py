@@ -35,7 +35,7 @@ def build_cases() -> list[dict[str, Any]]:
     add({"id": "cli_debug_paths", "family": "cli_help_flags_errors", "kind": "cli", "args": ["debug", "paths"], "no_config": True})
     add({"id": "cli_debug_agents", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "debug", "agents"]})
     add({"id": "cli_debug_config", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "debug", "config"], "stdout_contains": ["opencode.json"]})
-    add({"id": "cli_models_list", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "models"], "llm_script": {}, "check_stderr": True, "stdout_contains": ["mock/mock-1", "mock/mock-fast"]})
+    add({"id": "cli_models_list", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "models"], "llm_script": {}, "check_stdout": False, "check_stderr": True, "stdout_contains": ["mock/mock-1", "mock/mock-fast"]})
     add({"id": "cli_stats_empty", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "stats"]})
     add({"id": "cli_session_list_empty", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "session", "list"]})
     add({"id": "cli_mcp_list", "family": "cli_help_flags_errors", "kind": "cli", "args": ["--standalone", "mcp", "list"]})

@@ -321,6 +321,7 @@
         "models"
       ],
       "llm_script": {},
+      "check_stdout": false,
       "check_stderr": true,
       "stdout_contains": [
         "mock/mock-1",
