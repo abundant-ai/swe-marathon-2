@@ -135,7 +135,9 @@ WebAssembly binaries, or preserved execute bits. Do not place source files under
 Your binaries will run without the installed SolidCraft present, as a user that cannot write to
 `/app/rebuild`, with a fresh `HOME` directory and (for GUI workflows) `DISPLAY` pointed at an X
 server. Keep runtime performance comparable to the installed SolidCraft across both ordinary parts
-and large assemblies or feature ladders.
+and large assemblies or feature ladders, and keep resident memory bounded (building within 24 GiB
+RSS; parallel CLI invocations within 4 GiB RSS each; sequential performance and GUI sessions within
+10 GiB RSS).
 
 Write highly modular code with clear boundaries between the math/B-rep kernel, sketch constraint
 solver, parametric document/timeline engine, CAD importers and exporters, 2D drawing/HLR engine,

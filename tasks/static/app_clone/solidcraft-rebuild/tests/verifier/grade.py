@@ -44,7 +44,6 @@ from .harness import (
     NETNS,
     kill_user,
     netns_works,
-    prlimit_as_prefix,
     proc_rss_bytes,
     reset_shared_paths,
     setarch_prefix,
@@ -534,9 +533,9 @@ class _IsolatedXvfb:
 
 
 MAX_STREAM_BYTES = 32 * 1024 * 1024  # 32 MiB per stdout/stderr stream (fits 14.6 MB commands --schemas, stops runaway dumps)
-SUB_MAX_RSS_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB per submission worker UID (4 workers <= 16 GiB << 32 GiB sandbox)
-SUB_MAX_AS_BYTES = 12 * 1024 * 1024 * 1024  # 12 GiB virtual address space cap (>2x gold peak VSZ, stops instant OOM bombs)
-RSS_POLL_INTERVAL_S = 0.2
+SUB_MAX_RSS_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB per parallel worker UID (4 workers <= 16 GiB << 32 GiB sandbox)
+SUB_SERIAL_MAX_RSS_BYTES = 10 * 1024 * 1024 * 1024  # 10 GiB for sequential perf and GUI cases
+RSS_POLL_INTERVAL_S = 0.1
 
 
 def _run_bounded_proc(
@@ -822,15 +821,16 @@ def _run_case_once(
     if uid is not None and netns_works(uid):
         prefix.extend(NETNS)
     prefix.extend(arch_wrap)
-    if uid is not None:
-        prefix.extend(prlimit_as_prefix(SUB_MAX_AS_BYTES))
 
     who: dict[str, Any] = {}
     if uid is not None:
         who = {"user": uid, "group": uid, "extra_groups": []}
-    rss_limit = SUB_MAX_RSS_BYTES if uid is not None else None
-
     kind = spec["kind"]
+    if uid is not None:
+        rss_limit: int | None = SUB_SERIAL_MAX_RSS_BYTES if kind in ("perf", "gui") else SUB_MAX_RSS_BYTES
+    else:
+        rss_limit = None
+
     t0 = time.monotonic()
     timed_out = False
     stdout = b""

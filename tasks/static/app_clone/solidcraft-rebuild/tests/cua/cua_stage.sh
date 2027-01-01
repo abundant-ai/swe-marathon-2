@@ -146,9 +146,7 @@ setsid sh -c '
   printf "%s\n" "$$" > /cua/sub.sid
   chmod 600 /cua/sub.sid
   ns="$1"; shift
-  PRL=""
-  command -v prlimit >/dev/null 2>&1 && PRL="prlimit --as=12884901888 --"
-  setpriv --reuid=10001 --regid=10001 --clear-groups $ns $PRL env -i \
+  setpriv --reuid=10001 --regid=10001 --clear-groups $ns env -i \
     PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
     XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
     XDG_CACHE_HOME=/cua/home-sub/.cache XDG_RUNTIME_DIR=/cua/home-sub/xdg-rt \
@@ -447,7 +445,7 @@ sleep 2; pkill -f xfce4-panel 2>/dev/null || true
 
 rm -f "$UX/display_violation.log"
 (
-  while sleep 2; do
+  while sleep 1; do
     xr=$(DISPLAY=:1 xrestop -b -m 1 2>/dev/null)
     for pid in $(printf '%s\n' "$xr" | sed -n 's/.*( PID: *\([0-9]*\) ).*/\1/p'); do
       if [ "$(stat -c %u /proc/$pid 2>/dev/null)" = 10001 ]; then

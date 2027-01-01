@@ -1,7 +1,6 @@
 """Process, network-namespace, and folder housekeeping shared by checks (run as root)."""
 from __future__ import annotations
 
-import functools
 import os
 import platform
 import shutil
@@ -100,21 +99,6 @@ def setarch_prefix() -> list[str]:
     """Return ['setarch', arch, '-R'] if personality(ADDR_NO_RANDOMIZE) is permitted, else []."""
     arch = platform.machine()
     cmd = ["setarch", arch, "-R"]
-    try:
-        r = subprocess.run([*cmd, "true"], capture_output=True, timeout=10, check=False)
-        if r.returncode == 0:
-            return cmd
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return []
-
-
-@functools.lru_cache(maxsize=8)
-def prlimit_as_prefix(as_bytes: int) -> list[str]:
-    """Return ['prlimit', '--as=<bytes>', '--'] if supported by this platform, else []."""
-    if as_bytes <= 0 or shutil.which("prlimit") is None:
-        return []
-    cmd = ["prlimit", f"--as={int(as_bytes)}", "--"]
     try:
         r = subprocess.run([*cmd, "true"], capture_output=True, timeout=10, check=False)
         if r.returncode == 0:
