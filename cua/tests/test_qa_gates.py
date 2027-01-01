@@ -6323,3 +6323,257 @@ def test_audit_first_gating_edge_cases(
     recomputed_blocked = rev_mod.apply_disputes(blocked_report, {})
     assert recomputed_blocked["overall"] == "INCOMPLETE"
     assert recomputed_blocked["skip_reasons"]["review"] == "invalid --params"
+
+
+def test_prior_warnings_do_not_force_retests_or_bust_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Carried-over non-blocking warnings must not be handed to workers for retesting or bust Audit/Coverage caches."""
+    import cua_verifier.qa.review as rev_mod
+    from cua_verifier.qa.models import (
+        AuditOutput,
+        AuditResult,
+        CoverageOutput,
+        CoverageResult,
+        Finding,
+        ProbeRecord,
+        WorkflowItem,
+    )
+
+    task = _make_cli_task(tmp_path, "warn-cache-task")
+    _stub_passing_preflight(monkeypatch)
+    rep_dir = tmp_path / "rep"
+    rep_dir.mkdir()
+    prior_report = {
+        "task": task.name,
+        "task_kind": "cli",
+        "mode": "full",
+        "revision": "old",
+        "overall": "PASS",
+        "preflight_status": "PASS",
+        "audit_status": "PASS",
+        "review_status": "PASS",
+        "calibration_status": "SKIPPED",
+        "findings": [
+            Finding(
+                id="AUD-01",
+                stage="audit",
+                severity="warning",
+                area="grading",
+                title="Minor audit warning",
+                evidence="probe [probe #1]",
+                fix="optional",
+                repro_probes=[1],
+            ).model_dump(),
+            Finding(
+                id="coverage/COV-01",
+                stage="review",
+                severity="warning",
+                area="coverage",
+                title="Minor coverage warning",
+                evidence="checked",
+                fix="optional",
+            ).model_dump(),
+        ],
+    }
+    (rep_dir / "report.json").write_text(json.dumps(prior_report), encoding="utf-8")
+
+    audit_calls = 0
+    cov_calls = 0
+    seen_audit_prior: list[list[dict[str, Any]]] = []
+    seen_cov_prior: list[list[dict[str, Any]]] = []
+    seen_assessor_warnings: list[list[str]] = []
+
+    async def fake_audit(
+        _m: Any, _t: Path, _d: Path, ctx: dict[str, Any], _s: int, **_kw: Any
+    ) -> AuditResult:
+        nonlocal audit_calls
+        audit_calls += 1
+        seen_audit_prior.append(list(ctx.get("prior_findings") or []))
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-02",
+                        stage="audit",
+                        severity="must_fix",
+                        area="grading",
+                        title="Minor audit warning",
+                        evidence="probe [probe #1]",
+                        fix="optional",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="re-raised warning",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="sha1", rc=0)],
+        )
+
+    async def fake_assess(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        out: AuditOutput,
+        _s: int,
+        *,
+        prior_warnings: Any = (),
+        **_kw: Any,
+    ) -> AuditOutput:
+        seen_assessor_warnings.append([w.id for w in prior_warnings])
+        return AuditOutput(
+            findings=[
+                f.model_copy(update={"severity": "warning"}) for f in out.findings
+            ],
+            summary=out.summary,
+        )
+
+    async def fake_cov(
+        _m: Any, _t: Path, _d: Path, ctx: dict[str, Any], _s: int, **_kw: Any
+    ) -> CoverageResult:
+        nonlocal cov_calls
+        cov_calls += 1
+        seen_cov_prior.append(list(ctx.get("previous_findings") or []))
+        return CoverageResult(
+            output=CoverageOutput(
+                workflows=[
+                    WorkflowItem(
+                        area="cli",
+                        workflow="CLI flow",
+                        priority="core",
+                        status="tested_deterministic",
+                        evidence="tests/verify.py",
+                    )
+                ],
+                findings=[],
+                summary="clean",
+            )
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", fake_assess)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+
+    rep1 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="test-model", audit_workers=1)
+    )
+    assert rep1["overall"] == "PASS"
+    assert audit_calls == 1
+    assert cov_calls == 1
+    assert seen_audit_prior == [[]]
+    assert seen_cov_prior == [[]]
+    assert seen_assessor_warnings == [["AUD-01"]]
+
+    # Re-running with prior report containing AUD-02 warning must hit both caches cleanly.
+    rep2 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="test-model", audit_workers=1)
+    )
+    assert rep2["overall"] == "PASS"
+    assert audit_calls == 1
+    assert cov_calls == 1
+
+
+def test_assess_audit_blockers_prior_warning_id_collision_uses_identity(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """When prior_warnings records are provided, an unrelated new blocker reusing a prior warning ID
+    must NOT be tagged was_prior_warning=True (ID-only fallback applies only when prior_warnings is empty).
+    """
+    from cua_verifier.qa import agents as agents_mod
+    from cua_verifier.qa.models import AuditAssessment, AuditAssessmentItem
+
+    seen_prompts: list[dict[str, Any]] = []
+
+    class _FakeRunResult:
+        def __init__(self, out: AuditAssessment) -> None:
+            self.output = out
+
+    class _FakeAgent:
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            self._validator: Any = None
+
+        def output_validator(self, fn: Any) -> Any:
+            self._validator = fn
+            return fn
+
+        async def run(self, prompt: str, **_kw: Any) -> _FakeRunResult:
+            payload = json.loads(prompt)
+            seen_prompts.append(payload)
+            out = AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id=c["finding_id"],
+                        verdict="keep",
+                        reason="real blocker",
+                    )
+                    for c in payload["candidates"]
+                ]
+            )
+            if self._validator is not None:
+                out = self._validator(out)
+            return _FakeRunResult(out)
+
+    monkeypatch.setattr(agents_mod, "_build_agent", lambda *_a, **_kw: _FakeAgent())
+
+    prior_warn = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="warning",
+        area="grading",
+        title="Minor rounding warning",
+        evidence="probe [probe #1]",
+        fix="optional",
+        repro_probes=[1],
+    )
+    unrelated_new = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="isolation",
+        title="Verifier leaks reference solution into workspace",
+        evidence="probe [probe #1]",
+        fix="remove leak",
+        repro_probes=[1],
+    )
+    same_warn = Finding(
+        id="AUD-02",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Minor rounding warning",
+        evidence="probe [probe #2]",
+        fix="optional",
+        repro_probes=[2],
+    )
+
+    # With prior_warnings supplied: unrelated AUD-01 is False, matching AUD-02 is True.
+    asyncio.run(
+        agents_mod.assess_audit_blockers(
+            "test-model",
+            tmp_path,
+            tmp_path / "run1",
+            AuditOutput(findings=[unrelated_new, same_warn], summary="check"),
+            60,
+            prior_warning_ids={"AUD-01"},
+            prior_warnings=[prior_warn],
+        )
+    )
+    cands1 = {
+        c["finding_id"]: c["was_prior_warning"] for c in seen_prompts[-1]["candidates"]
+    }
+    assert cands1 == {"AUD-01": False, "AUD-02": True}
+
+    # Without prior_warnings records: falls back to prior_warning_ids matching.
+    asyncio.run(
+        agents_mod.assess_audit_blockers(
+            "test-model",
+            tmp_path,
+            tmp_path / "run2",
+            AuditOutput(findings=[unrelated_new], summary="check"),
+            60,
+            prior_warning_ids={"AUD-01"},
+        )
+    )
+    cands2 = {
+        c["finding_id"]: c["was_prior_warning"] for c in seen_prompts[-1]["candidates"]
+    }
+    assert cands2 == {"AUD-01": True}

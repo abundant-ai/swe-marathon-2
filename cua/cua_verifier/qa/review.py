@@ -973,9 +973,12 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
 
     review_deadline = _compute_review_deadline()
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
+    earlier_review_blockers = [
+        f for f in earlier_review if f.status == "open" and f.severity == "must_fix"
+    ]
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     shared_ctx: dict[str, Any] = {
-        "previous_findings": [f.model_dump() for f in earlier_review],
+        "previous_findings": [f.model_dump() for f in earlier_review_blockers],
         "previous_coverage_summary": (cfg.prior_raw or {}).get("coverage_summary"),
     }
     cov_ctx: dict[str, Any] = dict(shared_ctx)
@@ -1025,14 +1028,16 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
         prior_open_blockers = [
             f for f in earlier_audit if f.status == "open" and f.severity == "must_fix"
         ]
-        prior_findings_for_workers = [
-            f for f in earlier_audit if not cfg.fresh or f.severity == "must_fix"
-        ]
-        prior_warning_ids = {
-            f.id
-            for f in prior_findings_for_workers
-            if f.status == "open" and f.severity == "warning"
-        }
+        prior_open_warnings = (
+            []
+            if cfg.fresh
+            else [
+                f
+                for f in earlier_audit
+                if f.status == "open" and f.severity == "warning"
+            ]
+        )
+        prior_warning_ids = {f.id for f in prior_open_warnings}
         is_retest = not cfg.fresh and bool(prior_open_blockers)
         eligible_parallel = (
             cfg.audit_workers == len(AUDIT_SPECIALISTS)
@@ -1068,17 +1073,15 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                 )
             except ValueError:
                 return False
-            if earlier_audit:
+            if prior_open_blockers:
                 by_id = {f.id: f for f in reconciled}
-                for prior in earlier_audit:
+                for prior in prior_open_blockers:
                     cur = by_id.get(prior.id)
                     if cur is None:
                         return False
                     if (
-                        prior.severity == "must_fix"
-                        and (cur.status == "fixed" or cur.severity != "must_fix")
-                        and not cur.retest
-                    ):
+                        cur.status == "fixed" or cur.severity != "must_fix"
+                    ) and not cur.retest:
                         return False
             return True
 
@@ -1093,7 +1096,7 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
             audit_file.unlink(missing_ok=True)
         budget = max(1, int(review_deadline - time.monotonic()))
         base_audit_ctx: dict[str, Any] = {
-            "prior_findings": [f.model_dump() for f in prior_findings_for_workers],
+            "prior_findings": [f.model_dump() for f in prior_open_blockers],
             "verifier_files": cfg.verifier_files,
         }
         try:
@@ -1151,7 +1154,7 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                 specialist_results = [task_item.result() for task_item in spec_tasks]
                 result = merge_audit_results(
                     specialist_results,
-                    prior_findings=prior_findings_for_workers,
+                    prior_findings=prior_open_blockers,
                     reserved_finding_ids={f.id for f in earlier_audit},
                 )
             else:
@@ -1207,11 +1210,10 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                             audit_dir,
                             result.output,
                             min(180, assessor_budget),
-                            prior_finding_ids={
-                                f.id for f in prior_findings_for_workers
-                            },
+                            prior_finding_ids={f.id for f in prior_open_blockers},
                             prior_warning_ids=prior_warning_ids,
-                            prior_findings=prior_findings_for_workers,
+                            prior_findings=prior_open_blockers,
+                            prior_warnings=prior_open_warnings,
                         )
                     except (
                         UserError,
@@ -1234,7 +1236,7 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                     "assessment_pending": assessment_pending,
                     "prior_fingerprints": {
                         audit_id_key(pf.id): audit_finding_fingerprint(pf)
-                        for pf in prior_findings_for_workers
+                        for pf in prior_open_blockers
                     },
                 }
             )
@@ -1266,13 +1268,16 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
             for f in earlier_review
             if not session_prefixes or not f.id.startswith(session_prefixes)
         ]
+        cov_prior_blockers = [
+            f for f in cov_earlier if f.status == "open" and f.severity == "must_fix"
+        ]
 
         def _cached_coverage_valid(cached: CoverageResult) -> bool:
             if cached.assessment_pending:
                 return False
             if _coverage_all_uncertain(cached.output.workflows):
                 return False
-            if cov_earlier:
+            if cov_prior_blockers:
                 cached_ns = _namespace_findings(
                     cached.output.findings,
                     stage="review",
@@ -1283,7 +1288,7 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                     cached.output.workflows, cached_ns
                 )
                 eff_by_id = {f.id: f for f in cached_eff}
-                for pf in cov_earlier:
+                for pf in cov_prior_blockers:
                     cur = eff_by_id.get(pf.id)
                     if cur is None:
                         return False
@@ -1402,7 +1407,7 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                 }
                 cov_prior_fps = {
                     f.id: audit_finding_fingerprint(f)
-                    for f in cov_earlier
+                    for f in cov_prior_blockers
                     if (cur := eff_by_id.get(f.id)) is not None
                     and audit_finding_matches_prior(f, cur)
                 }
