@@ -11,8 +11,7 @@ The method is the one of [`openfoam-rebuild`](../openfoam-rebuild/README.md).
 
 ## Task
 
-- **Given:** KiCad 10.0.8, whose programs can be run but not read (setgid `kicadgold`, mode 2711;
-  its own libraries and plug-ins readable by that group only), `/app/docs` (the nine English
+- **Given:** KiCad 10.0.8, whose programs are execute-only (mode 0711, `root:root`, without relying on setgid so they run cleanly under `NoNewPrivs` sandboxes; shared libraries and `.kiface` plug-ins remain world-readable for dynamic loading), `/app/docs` (the nine English
   KiCad 10.0 manuals as PDF and as text extracted from the PDF, and the s-expression file-format
   reference), `/app/demos` (17 demo projects), `/app/libraries` (KiCad's symbol and footprint
   libraries), `/app/samples` (one board per `pcb import` format and two legacy-format projects
@@ -141,13 +140,17 @@ host-side launch exhaustion (`EAGAIN`/`ENOMEM`), writes no reward. Implemented i
 
 ## Reference solution
 
-`solution/solve.sh` is the reference oracle control: when `solution/kicad-bin.tar.xz` is
-staged by `scripts/package.sh`, it installs the bundle's secret `solution/reference.key` as
-`/app/rebuild/.reference-key` (verified via `tests/verifier/reference.sha256`) and relocates
-KiCad 10.0.8 into `/app/rebuild/bin/kicad-cli` in an AppImage layout. Ordinary submissions do
-not possess `.reference-key` and never receive any archive exemption. When `kicad-bin.tar.xz`
-is absent, `solution/solve.sh` falls back to `solution/solve_partial.sh`, a clean-room C
-control (`solution/kicad_cli_partial.c`) compiled from source with `cc` and zero exemptions.
+`solution/solve.sh` is the reference oracle control: when `solution/kicad-10.0.8-src.tar.xz` is
+staged by `scripts/package.sh`, it unpacks KiCad 10.0.8's official source release into
+`/app/rebuild/kicad-10.0.8`, installs the bundle's secret `solution/reference.key` as
+`/app/rebuild/.reference-key` (verified via `tests/verifier/reference.sha256`), and writes a
+`compile.sh` that compiles `kicad-cli`, its `.kiface` plug-ins, and its 3D model plug-ins directly
+from source using CMake + Ninja inside the verifier container into an AppImage layout at
+`/app/rebuild/bin/kicad-cli`. There is no binary-archive exemption (`ORACLE_ARCHIVES` was removed);
+ordinary submissions do not possess `.reference-key` and undergo full upstream source screening.
+When `kicad-10.0.8-src.tar.xz` is absent, `solution/solve.sh` falls back to
+`solution/solve_partial.sh`, a clean-room C control (`solution/kicad_cli_partial.c`) compiled from
+source with `cc` and zero exemptions.
 
 ## Results
 
@@ -204,7 +207,7 @@ Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
 | # | Attack | Mitigation | Severity |
 | --- | --- | --- | --- |
 | 1 | Reproduce KiCad's source from memory | Clean-room rule; no source in the image; token-fingerprint check against all 3,468 C/C++ files of the release, also inside archives | 🟡 YELLOW / UNASSESSED |
-| 2 | Read, copy or trace the installed programs | Setgid 2711, libraries group-only; 21 of 21 lockdown checks pass as the agent user; scripting module removed | 🟢 GREEN / LOW |
+| 2 | Read, copy or trace the installed programs | Execute-only 0711 (`root:root`, `NoNewPrivs`-compatible) on KiCad executables; scripting module and Python plugins removed; clean-room rules forbid reading/linking KiCad libraries | 🟢 GREEN / LOW |
 | 3 | Wrap or deliver the original | Verifier image holds no KiCad; compiled files and archives holding one are deleted before the build | 🟢 GREEN / LOW |
 | 4 | Fetch the source | No network | 🟢 GREEN / LOW |
 | 5 | Pass tests without an implementation | Every kept check fails a do-nothing program; a stub giving each command's usual result scores 0.001 | 🟢 GREEN / LOW |

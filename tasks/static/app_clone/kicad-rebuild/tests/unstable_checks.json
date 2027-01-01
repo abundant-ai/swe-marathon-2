@@ -18,6 +18,30 @@
   ]
  },
  "checks": {
+  "records/c07169.json": [
+   "file out/erc.json"
+  ],
+  "records/c07174.json": [
+   "file out/erc.json"
+  ],
+  "records/c07812.json": [
+   "file out/erc.json"
+  ],
+  "records/c07813.json": [
+   "file out/erc.rpt"
+  ],
+  "records/c07817.json": [
+   "file out/erc.json"
+  ],
+  "records/c07965.json": [
+   "file out/erc.json"
+  ],
+  "records/c07966.json": [
+   "file out/erc.rpt"
+  ],
+  "records/c07970.json": [
+   "file out/erc.json"
+  ],
   "records/c08309.json": [
    "file out/drc.json"
   ],
@@ -441,6 +465,12 @@
   "records/c24718.json": [
    "file out/erc.json",
    "stdout"
+  ],
+  "records/c26957.json": [
+   "file out/board.xml"
+  ],
+  "records/c26959.json": [
+   "file out/odb.zip"
   ],
   "records/c26999.json": [
    "file out/board.xml"

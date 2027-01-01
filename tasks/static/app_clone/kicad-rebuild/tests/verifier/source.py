@@ -8,10 +8,9 @@ C/C++ files outside thirdparty/).
 Archives (tar, zip, gzip, xz, bzip2, nested up to three levels) are read before the build: one
 that holds a compiled file is removed like a compiled file, one that holds a copy of a KiCad file
 rejects the build, and one in a format that cannot be read here (zstd, 7z, rar, or larger than
-4 GiB unpacked) is removed. Only a trusted reference run presenting the bundle's secret
-`.reference-key` (matched against `reference.sha256`) may pass the oracle archive listed in
-`ORACLE_ARCHIVES`; ordinary submissions never receive this exemption and always undergo full
-compiled-file and archive screening.
+4 GiB unpacked) is removed. Ordinary submissions always undergo full compiled-file, source-copy,
+and archive screening; trusted reference builds presenting the bundle's `.reference-key` (matched
+against `reference.sha256`) still build from source and receive no binary-archive exemption.
 """
 
 from __future__ import annotations
@@ -83,9 +82,6 @@ _MAX_UNPACKED = 4 << 30
 _MAX_DEPTH = 3
 _MAX_SCRIPT_SCAN_BYTES = 2 << 20
 _ELF_STREAM_CHUNK = 16 << 20  # 16 MiB chunked scanning for large ELF binaries
-ORACLE_ARCHIVES = {
-    "f463afdd90d1b25a47f1ae7f5d5d4a1878beef17739eaf18f670eb749f032f72"
-}  # solution/kicad-bin.tar.xz
 
 _EXTERNAL_KICAD_LIB_RX = re.compile(
     r"^/usr/(?:lib/x86_64-linux-gnu/(?:kicad(?:/|$)|libki(?:common|gal|api|cad_3dsg)\.so)"
@@ -1569,8 +1565,6 @@ def prepare_source(root: Path) -> str | None:
                         if fingerprint(f.read()) in upstream:
                             return f"copy of a KiCad source file: {rel}"
                 continue
-        if reference and hashlib.sha256(data).hexdigest() in ORACLE_ARCHIVES:
-            continue
         try:
             _scan_archive(str(rel), data, upstream, _Budget(), 1)
         except _Found as found:

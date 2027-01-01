@@ -32,14 +32,24 @@ snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION',
 FROM kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
 USER root
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-        build-essential cmake ninja-build pkg-config python3 python3-dev python3-venv python3-numpy \
-        python3-pil golang-go rustc cargo zlib1g-dev libfreetype-dev libfontconfig-dev \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+        build-essential cmake ninja-build pkg-config chrpath gettext swig \
+        python3 python3-dev python3-venv python3-numpy python3-pil \
+        golang-go rustc cargo zlib1g-dev libbz2-dev libfreetype-dev libfontconfig-dev \
         poppler-utils librsvg2-bin ghostscript \
         libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
         libocct-ocaf-dev libocct-data-exchange-dev libocct-visualization-dev \
+        libboost-date-time-dev libboost-dev libboost-filesystem-dev libboost-iostreams-dev \
+        libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-system-dev \
+        libboost-test-dev libboost-thread-dev \
+        libcairo2-dev libcurl4-openssl-dev libgit2-dev libglew-dev libglm-dev libgtk-3-dev \
+        libngspice0-dev libnng-dev libpoppler-glib-dev libprotoc-dev libprotobuf-dev \
+        protobuf-compiler libsecret-1-dev libspnav-dev libssl-dev unixodbc-dev \
+        libwxgtk3.2-dev libwxgtk-webview3.2-dev libwxgtk-media3.2-dev \
         git ripgrep jq less procps file unzip xz-utils bzip2 ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
+    && fc-match 'Liberation Mono' | grep -q 'Nimbus Mono PS' \
     && rm -rf /usr/bin/kicad /usr/bin/kicad-cli /usr/bin/eeschema /usr/bin/pcbnew /usr/bin/gerbview \
               /usr/bin/pl_editor /usr/bin/pcb_calculator /usr/bin/bitmap2component /usr/bin/_*.kiface \
               /usr/lib/x86_64-linux-gnu/libkicommon.so* /usr/lib/x86_64-linux-gnu/libkigal.so* \
