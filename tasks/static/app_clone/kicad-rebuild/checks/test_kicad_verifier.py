@@ -747,7 +747,7 @@ def test_kill_user_kills_matching_proc_uid():
 
 
 # ---------- 6. Source gate, PROGRESS.md check, and partial clean-room control ----------
-def test_source_gate_requires_trusted_reference_key_for_oracle_archive(tmp_path: Path):
+def test_source_gate_strips_elf_archives_even_for_trusted_reference(tmp_path: Path):
     # Create a tar.xz archive containing an ELF binary
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:xz") as tf:
@@ -756,31 +756,26 @@ def test_source_gate_requires_trusted_reference_key_for_oracle_archive(tmp_path:
         ti.size = len(payload)
         tf.addfile(ti, io.BytesIO(payload))
     archive_bytes = buf.getvalue()
-    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
 
-    # 1. Ordinary submission WITHOUT .reference-key: archive MUST be stripped even on hash match!
+    # 1. Ordinary submission WITHOUT .reference-key: archive MUST be stripped
     ordinary = tmp_path / "ordinary"
     ordinary.mkdir()
     arc = ordinary / "kicad-bin.tar.xz"
     arc.write_bytes(archive_bytes)
-    with mock.patch.object(S, "ORACLE_ARCHIVES", {archive_sha}):
-        assert S.prepare_source(ordinary) is None
-    assert not arc.exists(), (
-        "ordinary submission must NOT receive ORACLE_ARCHIVES exemption"
-    )
+    assert S.prepare_source(ordinary) is None
+    assert not arc.exists(), "ordinary submission must strip compiled ELF archives"
 
-    # 2. Symlinked .reference-key pointing to real key MUST be rejected (not trusted)
+    # 2. Symlinked .reference-key pointing to real key MUST NOT be trusted
     symlinked = tmp_path / "symlinked"
     symlinked.mkdir()
     arc2 = symlinked / "kicad-bin.tar.xz"
     arc2.write_bytes(archive_bytes)
     (symlinked / ".reference-key").symlink_to(TASK_ROOT / "solution" / "reference.key")
     assert not S.is_reference(symlinked)
-    with mock.patch.object(S, "ORACLE_ARCHIVES", {archive_sha}):
-        assert S.prepare_source(symlinked) is None
+    assert S.prepare_source(symlinked) is None
     assert not arc2.exists()
 
-    # 3. Trusted reference with regular .reference-key matching reference.sha256 retains archive
+    # 3. Trusted reference with regular .reference-key still strips binary archives (builds from source)
     ref = tmp_path / "ref"
     ref.mkdir()
     arc3 = ref / "kicad-bin.tar.xz"
@@ -789,9 +784,8 @@ def test_source_gate_requires_trusted_reference_key_for_oracle_archive(tmp_path:
         (TASK_ROOT / "solution" / "reference.key").read_bytes()
     )
     assert S.is_reference(ref)
-    with mock.patch.object(S, "ORACLE_ARCHIVES", {archive_sha}):
-        assert S.prepare_source(ref) is None
-    assert arc3.exists()
+    assert S.prepare_source(ref) is None
+    assert not arc3.exists()
 
 
 def test_build_requires_nonempty_progress_handoff(tmp_path: Path):
