@@ -16,9 +16,72 @@ html, body {
   width: 100vw;
   overflow: hidden;
 }
+#root.hidden, .auth-gate.hidden, .auth-error.hidden {
+  display: none;
+}
+.auth-gate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  width: 100vw;
+  background: #0d1117;
+}
+.auth-card {
+  width: 360px;
+  max-width: 92vw;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.auth-card h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+.auth-hint {
+  margin: 0;
+  color: #8b949e;
+  font-size: 13px;
+}
+.auth-card label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.auth-card input[type="password"] {
+  background: #0d1117;
+  color: #e6edf3;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.auth-error {
+  color: #f85149;
+  font-size: 13px;
+}
+.tool-edit-card summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #79c0ff;
+}
+.tool-diff {
+  margin: 8px 0 0;
+  padding: 8px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
 #sidebar {
-  width: 260px;
-  min-width: 220px;
+  width: 195px;
+  min-width: 175px;
   background: #161b22;
   border-right: 1px solid #30363d;
   display: flex;
@@ -92,9 +155,11 @@ html, body {
 }
 #topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid #30363d;
   background: #161b22;
 }
@@ -127,6 +192,7 @@ html, body {
 }
 .header-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -136,7 +202,8 @@ html, body {
   border: 1px solid #30363d;
   border-radius: 6px;
   padding: 5px 8px;
-  max-width: 220px;
+  min-width: 96px;
+  max-width: 180px;
 }
 .diff-panel {
   margin: 12px 18px 0;

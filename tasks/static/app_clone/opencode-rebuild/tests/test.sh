@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec python3 /tests/verify.py </dev/null
+exec /usr/bin/python3 -I /tests/verify.py </dev/null

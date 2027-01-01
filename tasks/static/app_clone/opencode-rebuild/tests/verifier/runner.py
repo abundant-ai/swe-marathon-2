@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 from .checks.test_build import test_build
 from .checks.test_cases import test_cases
@@ -49,13 +50,18 @@ def compute_reward(deterministic: float, cua: float) -> tuple[float, float]:
     return raw_score, reward
 
 
-def verify(context: VerificationContext) -> VerificationResult:
+def verify(
+    context: VerificationContext,
+    on_stage_complete: Callable[[str, dict[str, CheckResult]], None] | None = None,
+) -> VerificationResult:
     """Run all registered checks in dependency order and aggregate the final reward.
 
     A build failure scores 0.0 and skips downstream case and CUA checks cleanly.
 
     Args:
         context: Trusted VerificationContext provided by verify.py.
+        on_stage_complete: Optional callback invoked after each stage completes so
+            verify.py can flush progress and persist partial scores immediately.
 
     Returns:
         VerificationResult containing overall pass status, per-check results, and metrics.
@@ -68,6 +74,8 @@ def verify(context: VerificationContext) -> VerificationResult:
             if unmet
             else fn(context)
         )
+        if on_stage_complete is not None:
+            on_stage_complete(name, dict(results))
     det = float(results["cases"].metrics.get("deterministic", 0.0))
     ux = float(results["gui_rubric"].metrics.get("cua", 0.0))
     raw_score, reward = compute_reward(det, ux)

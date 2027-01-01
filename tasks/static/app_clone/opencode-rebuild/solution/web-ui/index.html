@@ -7,6 +7,20 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-label="Connect to a server">
+    <form id="auth-form" class="auth-card">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">OpenCode</span>
+      </div>
+      <h2>Connect to a server</h2>
+      <p class="auth-hint">Use password to authenticate with this local OpenCode server.</p>
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" placeholder="Enter server password" />
+      <div id="auth-error" class="auth-error hidden" role="alert"></div>
+      <button id="auth-connect-btn" type="submit" class="btn-primary">Connect</button>
+    </form>
+  </div>
   <div id="root">
     <aside id="sidebar">
       <div class="brand">
@@ -47,7 +61,7 @@
         <div class="permission-actions">
           <button id="perm-once-btn" type="button" class="btn-approve">Allow Once</button>
           <button id="perm-always-btn" type="button" class="btn-secondary">Always Allow</button>
-          <button id="perm-reject-btn" type="button" class="btn-danger">Reject</button>
+          <button id="perm-reject-btn" type="button" class="btn-danger">Deny</button>
         </div>
       </div>
       <section id="messages" class="messages" aria-live="polite"></section>

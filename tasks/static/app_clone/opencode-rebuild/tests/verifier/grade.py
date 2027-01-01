@@ -51,8 +51,9 @@ def _stable_gold_components(
             unstable.append(k)
             continue
         ca, cb = run_a[k], run_b[k]
-        ok, _ = compare_component(ca["value"], cb["value"], ca["kind"])
-        if ok:
+        ok_ab, _ = compare_component(ca["value"], cb["value"], ca["kind"])
+        ok_ba, _ = compare_component(cb["value"], ca["value"], cb["kind"])
+        if ok_ab and ok_ba:
             stable[k] = ca
         else:
             unstable.append(k)
@@ -190,16 +191,42 @@ def grade_all_cases(
                 sub_spec = sub_out.get(comp_name)
                 sub_val = sub_spec["value"] if isinstance(sub_spec, dict) else None
                 ok, reason = compare_component(gold_spec["value"], sub_val, gold_spec["kind"])
-                is_rc = comp_name == "rc" or comp_name.endswith("_rc") or comp_name.endswith(":rc")
+                is_empty_stream_gate = (
+                    gold_spec["kind"] == "text"
+                    and isinstance(gold_spec["value"], str)
+                    and gold_spec["value"] == ""
+                    and (
+                        comp_name in ("stderr", "stdout")
+                        or comp_name.endswith("_default_stderr")
+                        or comp_name.endswith("_default_stdout")
+                    )
+                )
+                is_gate = (
+                    comp_name == "rc"
+                    or comp_name.endswith("_rc")
+                    or comp_name.endswith(":rc")
+                    or comp_name.endswith("_decoded_stdout_ok")
+                    or comp_name.endswith(":restarted")
+                    or comp_name.endswith(":old_port_closed")
+                    or comp_name in (
+                        "server_ready",
+                        "server_substantive_ok",
+                        "sse_content_type_ok",
+                        "tui_llm_called",
+                        "acp_stdout_framing_clean",
+                        "webui_delivery_ok",
+                    )
+                    or is_empty_stream_gate
+                )
                 if ok:
                     all_passed += 1
-                    if not is_rc:
+                    if not is_gate:
                         obs_passed += 1
                 else:
-                    if is_rc:
+                    if is_gate:
                         rc_mismatch = True
                     failures.append(f"{comp_name}: {reason}")
-                if not is_rc:
+                if not is_gate:
                     obs_total += 1
             total = obs_total if obs_total > 0 else len(expected)
             passed = obs_passed if obs_total > 0 else all_passed
@@ -218,14 +245,42 @@ def grade_all_cases(
             shutil.rmtree(slot_root, ignore_errors=True)
             slot_queue.put(slot_uid)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as pool:
-        futs = [pool.submit(_run_sub_one, c) for c in cases]
-        for fut in concurrent.futures.as_completed(futs):
-            rec = fut.result()
-            case_reports.append(rec)
-            case_scores[rec["id"]] = rec["score"]
-
-    kill_all_submission_users()
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=n_workers)
+    completed_futs: set[concurrent.futures.Future[dict[str, Any]]] = set()
+    timed_out_pool = False
+    try:
+        fut_to_case = {pool.submit(_run_sub_one, c): c for c in cases}
+        rem = max(0.1, deadline - time.time())
+        try:
+            for fut in concurrent.futures.as_completed(fut_to_case, timeout=rem):
+                completed_futs.add(fut)
+                rec = fut.result()
+                case_reports.append(rec)
+                case_scores[rec["id"]] = rec["score"]
+        except concurrent.futures.TimeoutError:
+            timed_out_pool = True
+            kill_all_submission_users()
+            for fut, c in fut_to_case.items():
+                if fut in completed_futs:
+                    continue
+                fut.cancel()
+                cid = str(c["id"])
+                fam = str(c["family"])
+                exp = gold_stable[cid]
+                case_reports.append(
+                    {
+                        "id": cid,
+                        "family": fam,
+                        "score": 0.0,
+                        "passed": 0,
+                        "total": len(exp),
+                        "timed_out": True,
+                    }
+                )
+                case_scores[cid] = 0.0
+    finally:
+        kill_all_submission_users()
+        pool.shutdown(wait=not timed_out_pool, cancel_futures=True)
 
     # Aggregate equal-weight mean across families
     by_family: dict[str, list[float]] = {}

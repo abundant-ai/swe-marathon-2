@@ -36,7 +36,12 @@ def make_projects(out_root: Path, mock_llm_port: int = 18890) -> dict[str, str]:
                         "name": "Mock 1",
                         "capabilities": {"tools": True, "reasoning": {"supported": True}},
                         "limit": {"context": 128000, "output": 4096},
-                    }
+                    },
+                    "mock-2": {
+                        "name": "Mock 2",
+                        "capabilities": {"tools": True, "reasoning": {"supported": True}},
+                        "limit": {"context": 128000, "output": 4096},
+                    },
                 },
             }
         },

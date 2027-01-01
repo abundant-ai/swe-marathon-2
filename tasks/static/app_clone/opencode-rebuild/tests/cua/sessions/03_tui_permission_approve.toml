@@ -1,19 +1,19 @@
 [cua]
-max_turns = 80
+max_turns = 90
 
 [[criterion]]
 id = "tui_permission_prompt_approval"
 weight = 1.0
 type = "rubric"
 description = '''
-Triggering a permission-gated shell tool call in `demo_perm` displays an approval prompt in the TUI and executes the command only after approval.
+Triggering permission-gated shell tool calls in `demo_perm` displays approval prompts in the TUI, keeps the target files absent at every pending and post-denial inspection checkpoint, and executes cleanly to create `approved.txt` after approval. (This rubric grades observable TUI state and disk state at the five prescribed `/cua/bin/inspect` checkpoints, not continuous kernel-level filesystem tracing.)
 
-All of these must hold: (1) submitting "Run permission shell check" pauses before shell execution and displays a clear permission prompt matching the reference; (2) approving the permission in the TUI allows the shell command to run and streams the completion message; (3) `/cua/bin/inspect demo_perm/approved.txt` reports `MATCH: SAME` containing `{P:perm_marker}`.
+All of these must hold: (1) submitting "Run deny shell check" pauses with a permission prompt, running `/cua/bin/inspect demo_perm/denied.txt` while both first prompts are pending (BEFORE rejecting) reports `MATCH: BOTH_ABSENT`, and rejecting/denying it dismisses/interrupts the turn so `/cua/bin/inspect demo_perm/denied.txt` again reports `MATCH: BOTH_ABSENT`; (2) submitting "Run permission shell check" pauses with a clear permission prompt matching the reference, and running `/cua/bin/inspect demo_perm/approved.txt` while both prompts are pending reports `MATCH: BOTH_ABSENT`; (3) approving the permission in the TUI dismisses the dialog, displays the completed tool and assistant response, `/cua/bin/inspect demo_perm/approved.txt` then reports `MATCH: SAME` containing `{P:perm_marker}`, and repeating `/cua/bin/inspect demo_perm/denied.txt` after the approved turn settles still reports `MATCH: BOTH_ABSENT` (confirming `denied.txt` was not created by a queued command later).
 
-Steps: `/cua/bin/reset`; launch both TUIs on `demo_perm`; submit "Run permission shell check" in both; screenshot the pending permission prompt; approve in both; screenshot completion; run `/cua/bin/inspect demo_perm/approved.txt`.
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_perm`; submit "Run deny shell check" in both; screenshot pending prompt; run `/cua/bin/inspect demo_perm/denied.txt` BEFORE rejecting (verify `MATCH: BOTH_ABSENT` while pending); reject/deny in both; run `/cua/bin/inspect demo_perm/denied.txt` after rejection (verify `MATCH: BOTH_ABSENT`); submit "Run permission shell check" in both; screenshot pending prompt; run `/cua/bin/inspect demo_perm/approved.txt` BEFORE approving (verify `MATCH: BOTH_ABSENT`); approve (`Allow once`) in both; screenshot completion; run `/cua/bin/inspect demo_perm/approved.txt` again AND run `/cua/bin/inspect demo_perm/denied.txt` again (verify `MATCH: BOTH_ABSENT` at all three denial checkpoints: while pending before rejection, after rejection, and after the approved turn settles).
 '''
 levels = [
-  "No higher level applies: permission prompt never appears, executes without approval, or approval fails to write approved.txt.",
-  "Permission prompt appears and approves, but UI state or completion feedback differs materially.",
-  "Permission prompt, approval flow, and `/cua/bin/inspect demo_perm/approved.txt` all match the reference.",
+  "No higher level applies: permission prompt never appears, `denied.txt` is present at any of the three checkpoints (while pending, after rejection, or after the approved turn), `approved.txt` is present at the pre-approval checkpoint, or approval fails to write `approved.txt`.",
+  "Permission prompts appear, all four absence checkpoints (the three `denied.txt` checkpoints and the pre-approval `approved.txt` checkpoint) report MATCH: BOTH_ABSENT, and approval writes `approved.txt` matching `{P:perm_marker}`, but UI state or completion feedback differs materially.",
+  "Permission prompts, all four absence checkpoints, approval flow, completion feedback, and final `/cua/bin/inspect` results all match the reference.",
 ]

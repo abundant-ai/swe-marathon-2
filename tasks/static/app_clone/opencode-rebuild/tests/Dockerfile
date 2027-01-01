@@ -41,7 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Shared repository CUA verifier runtime (pinned release)
 RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.3/cua_verifier-0.1.3-py3-none-any.whl"
+    "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.4/cua_verifier-0.1.4-py3-none-any.whl"
 
 # Isolated unprivileged worker UIDs
 RUN useradd -M -u 10001 -s /bin/bash sub \
@@ -64,6 +64,8 @@ RUN set -eux; \
     /opt/gold/bin/opencode --version
 
 # Root-only private cases and verifier code
+RUN apt-get update && apt-get install -y --no-install-recommends xauth \
+    && rm -rf /var/lib/apt/lists/*
 COPY data/cases /data/cases
 COPY test.sh verify.py /tests/
 COPY verifier /tests/verifier

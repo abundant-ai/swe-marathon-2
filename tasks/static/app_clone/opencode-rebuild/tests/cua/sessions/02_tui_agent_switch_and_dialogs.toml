@@ -6,14 +6,14 @@ id = "tui_agent_switch_and_dialogs"
 weight = 1.0
 type = "rubric"
 description = '''
-Switching between `build` and `plan` agents via Tab and opening slash command/model dialogs in the TUI matches the reference.
+Switching between `Build` and `Plan` agents via Shift+Tab and opening slash command and model selection dialogs in the TUI matches the reference.
 
-All of these must hold: (1) pressing `Tab` toggles the active agent between `build` and `plan` visibly in both TUIs; (2) typing `/` shows slash command autocomplete or command selection matching the reference; (3) closing dialogs with `Escape` returns cleanly to the prompt without corrupting the terminal layout.
+All of these must hold: (1) pressing `Shift+Tab` toggles the active agent visibly from `Build` to `Plan` and a second `Shift+Tab` restores `Build` in both TUIs; (2) typing `/` shows slash command autocomplete and pressing `Escape` closes it cleanly; (3) clearing `/` with Backspace, entering `/models` + `Return` opens the model selection dialog (`Mock 1`), and pressing `Escape` restores the intact prompt without corrupting the terminal layout.
 
-Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`; press `Tab` in both (screenshot); press `Tab` again (screenshot); type `/` in both (screenshot); press `Escape` (screenshot).
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app` (screenshot `Build`); press `Shift+Tab` in both (screenshot `Plan`); press `Shift+Tab` again (screenshot `Build`); type `/` in both (screenshot autocomplete); press `Escape` (screenshot); press Backspace, type `/models`, press `Return` ONCE, and wait ~1s before inspecting/screenshotting so the model dialog finishes rendering (do NOT press `Return` a second time before waiting, as a second `Return` selects the highlighted model and closes the dialog); screenshot the open model dialog in both TUIs; press `Escape` on the already-focused side first, refocus the other window via its title bar or the picker search field (never a model row), press `Escape`, and screenshot the clean prompt with `Mock 1` still selected.
 '''
 levels = [
-  "No higher level applies: TUI crashes, Tab does not toggle agent, or slash menu fails to appear.",
-  "Agent toggle works, but slash menu or Escape recovery differs materially from the reference.",
-  "All three conditions match the reference in the screenshots.",
+  "No higher level applies: TUI crashes, Shift+Tab fails to toggle Build/Plan, or slash autocomplete never appears.",
+  "Shift+Tab toggles Build/Plan and slash autocomplete appears, but model dialog or Escape recovery differs materially from the reference.",
+  "All three conditions (Shift+Tab toggle, slash autocomplete, model dialog, and clean Escape recovery) match the reference in screenshots.",
 ]

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
+import signal
 import stat
 import subprocess
-import threading
+import time
 from pathlib import Path
 
 from ..contracts import CheckResult, VerificationContext
@@ -80,27 +82,29 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                start_new_session=True,
                 user=uid,
                 group=uid,
                 extra_groups=[],
             )
             written = 0
             truncated = False
-            timed_out = [False]
-
-            def _kill_timeout() -> None:
-                timed_out[0] = True
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-
-            timer = threading.Timer(context.build_timeout, _kill_timeout)
-            timer.start()
+            timed_out = False
+            deadline = time.monotonic() + float(context.build_timeout)
             assert proc.stdout is not None
+            fd = proc.stdout.fileno()
             try:
                 while True:
-                    chunk = proc.stdout.read(65536)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        break
+                    ready, _, _ = select.select([fd], [], [], min(remaining, 1.0))
+                    if not ready:
+                        if proc.poll() is not None:
+                            break
+                        continue
+                    chunk = os.read(fd, 65536)
                     if not chunk:
                         break
                     if written < MAX_BUILD_LOG:
@@ -110,19 +114,38 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                     elif not truncated:
                         log.write(b"\n[build.log truncated at 16 MiB]\n")
                         truncated = True
-                rc = proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                timed_out[0] = True
-                rc = -1
             finally:
-                timer.cancel()
+                if timed_out:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    kill_user(uid)
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
 
-            if timed_out[0]:
+            if timed_out:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
                 ok, why = False, "compile.sh timed out"
             else:
-                ok, why = rc == 0, f"compile.sh exit {rc}"
+                try:
+                    rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+                    ok, why = rc == 0, f"compile.sh exit {rc}"
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    kill_user(uid)
+                    ok, why = False, "compile.sh timed out"
         except OSError as exc:
             ok, why = False, f"compile.sh launch error: {exc}"
 
