@@ -933,19 +933,32 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert rep1["overall"] == "FAIL"
     assert rep1["preflight_status"] == "PASS"
     assert rep1["audit_status"] == "FAIL"
-    assert rep1["review_status"] == "PASS"  # Independent from audit FAIL!
+    assert rep1["review_status"] == "SKIPPED"
+    assert rep1["skip_reasons"]["review"] == "audit failed"
     assert rep1["calibration_status"] == "SKIPPED"
     assert audit_calls[0]["prior_findings"] == []
     assert any(f["id"] == "AUD-1" and f["stage"] == "audit" for f in rep1["findings"])
 
-    # Re-running with no file changes hits audit cache (audit_verifier NOT called again).
+    # With --run-all, Review runs even while Audit fails, keeping review_status independent.
     assert (
         qa_main(
-            ["check", str(task), "--model", "m", "--review-only", "--report", str(out2)]
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--run-all",
+                "--report",
+                str(out2),
+            ]
         )
         == 1
     )
-    assert len(audit_calls) == 1
+    rep_all = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
+    assert rep_all["audit_status"] == "FAIL"
+    assert rep_all["review_status"] == "PASS"
+    assert len(audit_calls) == 1  # Hit audit cache!
 
     # 3. Modify tests/verify.py -> cache misses, full audit rechecks prior AUD-1,
     #    and full CLI-only check achieves overall PASS WITHOUT --reference-image!
@@ -1174,7 +1187,8 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     )
     rep_err = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
     assert rep_err["audit_status"] == "INCOMPLETE"
-    assert rep_err["review_status"] == "PASS"
+    assert rep_err["review_status"] == "SKIPPED"
+    assert rep_err["skip_reasons"]["review"] == "audit incomplete"
     assert rep_err["overall"] == "INCOMPLETE"
 
     async def no_docker_audit(*args, **kwargs):
@@ -1850,7 +1864,7 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
     monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
     _stub_passing_preflight(monkeypatch)
 
-    rep = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rep = asyncio.run(run_qa(task, None, report_dir, model="test:m", run_all=True))
     (report_dir / "report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
     ids = {f["id"] for f in rep["findings"]}
     assert "AUD-1" in ids
@@ -2235,7 +2249,9 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
     monkeypatch.setattr(rev_mod, "audit_verifier", zero_probe_audit)
     monkeypatch.setattr(rev_mod, "discover_coverage", all_uncertain_cov)
     _stub_passing_preflight(monkeypatch)
-    rep = asyncio.run(run_qa(task, None, tmp_path / "rep1", model="test:m"))
+    rep = asyncio.run(
+        run_qa(task, None, tmp_path / "rep1", model="test:m", run_all=True)
+    )
     assert rep["audit_status"] == "INCOMPLETE"
     assert rep["review_status"] == "INCOMPLETE"
     assert rep["overall"] == "INCOMPLETE"
@@ -2244,7 +2260,9 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
         raise subprocess.CalledProcessError(1, ["docker", "run"])
 
     monkeypatch.setattr(rev_mod, "discover_coverage", crashing_cov)
-    rep2 = asyncio.run(run_qa(task, None, tmp_path / "rep2", model="test:m"))
+    rep2 = asyncio.run(
+        run_qa(task, None, tmp_path / "rep2", model="test:m", run_all=True)
+    )
     assert rep2["review_status"] == "INCOMPLETE"
     assert rep2["coverage_error"] is not None
 
@@ -5362,7 +5380,9 @@ def test_pr105_premerge_five_fixes(
 
     monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov_run)
     # Run 1 writes a cached coverage result that fixed "Missing Save workflow"
-    asyncio.run(rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True))
+    asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True, run_all=True)
+    )
     assert cov_calls == 1
     # Now inject an earlier report whose open coverage/COV-01 is "Missing Export workflow"
     prior_export_rep = {
@@ -5382,7 +5402,7 @@ def test_pr105_premerge_five_fixes(
     }
     rev_mod.write_report(rep_dir, prior_export_rep)
     r_cov2 = asyncio.run(
-        rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True)
+        rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True, run_all=True)
     )
     assert cov_calls == 2
     assert r_cov2["review_status"] == "PASS"
@@ -5677,6 +5697,18 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
         ]
     )
 
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *_a, **_k: (
+            PreflightResult(
+                status="PASS",
+                checks=[PreflightCheck(name="cua_lint", status="PASS", detail="ok")],
+            ),
+            rubric,
+            None,
+        ),
+    )
     monkeypatch.setattr(rev_mod, "ensure_desktop_image", lambda *_a, **_k: "sha256:img")
     monkeypatch.setattr(
         rev_mod,
@@ -5685,6 +5717,9 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
     )
 
     audit_fails = True
+    review_fails = False
+    cov_calls = 0
+    session_calls = 0
     cal_calls = 0
 
     async def fake_audit(*_a: Any, **_k: Any) -> AuditResult:
@@ -5715,6 +5750,23 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
         return out
 
     async def fake_cov(*_a: Any, **_k: Any) -> CoverageResult:
+        nonlocal cov_calls
+        cov_calls += 1
+        findings = (
+            [
+                Finding(
+                    id="coverage/COV-01",
+                    stage="review",
+                    severity="must_fix",
+                    area="coverage",
+                    title="Missing core workflow",
+                    evidence="not covered",
+                    fix="add check",
+                )
+            ]
+            if review_fails
+            else []
+        )
         return CoverageResult(
             output=CoverageOutput(
                 workflows=[
@@ -5726,7 +5778,7 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
                         evidence="ok",
                     )
                 ],
-                findings=[],
+                findings=findings,
                 summary="ok",
             )
         )
@@ -5760,6 +5812,8 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
         *_a: Any,
         **_k: Any,
     ) -> SessionResult:
+        nonlocal session_calls
+        session_calls += 1
         s_dir.mkdir(parents=True, exist_ok=True)
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
         import hashlib
@@ -5808,19 +5862,21 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
     monkeypatch.setattr(rev_mod, "exercise", fake_exercise)
 
     rep_dir = tmp_path / "rep"
-    # 1. Default full check with failing Audit skips Calibration
+    # 1. Default full check with failing Audit skips BOTH Review (coverage + desktop sessions) AND Calibration
     r1 = asyncio.run(
         rev_mod.run_qa(task, rubric, rep_dir, model="m", image="img", audit_workers=1)
     )
     assert r1["audit_status"] == "FAIL"
-    assert r1["review_status"] == "PASS"
+    assert r1["review_status"] == "SKIPPED"
+    assert r1["skip_reasons"]["review"] == "audit failed"
     assert r1["calibration_status"] == "SKIPPED"
     assert r1["skip_reasons"]["calibration"] == "audit failed"
     assert r1["overall"] == "FAIL"
+    assert cov_calls == 0
+    assert session_calls == 0
     assert cal_calls == 0
-    assert "s1" in r1["proposed_challenges"]
 
-    # 2. Disputing AUD-01 on that report must NOT yield a false PASS while Calibration is SKIPPED
+    # 2. Disputing AUD-01 on that report must NOT yield a false PASS while Review & Calibration are SKIPPED
     aud1 = next(f for f in r1["findings"] if f["id"] == "AUD-01")
     disputed = rev_mod.apply_disputes(
         r1,
@@ -5836,33 +5892,161 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
         },
     )
     assert disputed["audit_status"] == "PASS"
+    assert disputed["review_status"] == "SKIPPED"
+    assert disputed["skip_reasons"]["review"] == "pending rerun after dispute"
     assert disputed["calibration_status"] == "SKIPPED"
     assert disputed["skip_reasons"]["calibration"] == "pending rerun after dispute"
     assert disputed["overall"] == "INCOMPLETE"
     from cua_verifier.qa.report import render
 
     disputed_md = render(disputed, markdown=True)
-    assert "Rerun the same check to execute calibration." in disputed_md
+    assert (
+        "Audit passed. Rerun the same check to execute review and calibration."
+        in disputed_md
+    )
     assert "Ready for live trials" not in disputed_md
 
     withdrawn = rev_mod.apply_disputes(disputed, {})
     assert withdrawn["audit_status"] == "FAIL"
     assert withdrawn["overall"] == "FAIL"
+    assert withdrawn["skip_reasons"]["review"] == "audit failed"
     assert withdrawn["skip_reasons"]["calibration"] == "audit failed"
 
-    # 3. --run-all forces Calibration even when Audit fails
+    # 3. --run-all forces BOTH Review and Calibration even when Audit fails
     r_all = asyncio.run(
         rev_mod.run_qa(
             task, rubric, rep_dir, model="m", image="img", audit_workers=1, run_all=True
         )
     )
     assert r_all["audit_status"] == "FAIL"
+    assert r_all["review_status"] == "PASS"
     assert r_all["calibration_status"] == "PASS"
     assert r_all["overall"] == "FAIL"
+    assert cov_calls == 1
+    assert session_calls == 1
+    assert cal_calls == 1
+    assert "s1" in r_all["proposed_challenges"]
+
+    # 3b. Combining --cases and --challenges must NOT bypass the calibration gate when Audit fails
+    cases_file = tmp_path / "controls.jsonl"
+    cases_file.write_text("", encoding="utf-8")
+    challenges_file = tmp_path / "challenges.json"
+    challenges_file.write_text(plan.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(rev_mod, "read_controls", lambda *_a, **_k: [])
+
+    r_cases_chal = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            rubric,
+            tmp_path / "rep-cases-chal",
+            model="m",
+            image="img",
+            cases=cases_file,
+            challenges_path=challenges_file,
+            audit_workers=1,
+        )
+    )
+    assert r_cases_chal["audit_status"] == "FAIL"
+    assert r_cases_chal["review_status"] == "SKIPPED"
+    assert r_cases_chal["calibration_status"] == "SKIPPED"
+    assert r_cases_chal["skip_reasons"]["calibration"] == "audit failed"
     assert cal_calls == 1
 
-    # 4. Once Audit passes, default full check runs Calibration and returns OVERALL PASS
+    r_cases_chal_all = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            rubric,
+            tmp_path / "rep-cases-chal-all",
+            model="m",
+            image="img",
+            cases=cases_file,
+            challenges_path=challenges_file,
+            audit_workers=1,
+            run_all=True,
+        )
+    )
+    assert r_cases_chal_all["audit_status"] == "FAIL"
+    assert r_cases_chal_all["review_status"] == "PASS"
+    assert r_cases_chal_all["calibration_status"] == "PASS"
+    assert cal_calls == 2
+
+    # 3c. Static full CUA run (no --reference-image) with Audit disputed recommends --reference-image / --review-only
+    r_static_full = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            rubric,
+            tmp_path / "rep-static-full",
+            model="m",
+            image=None,
+            audit_workers=1,
+        )
+    )
+    assert r_static_full["audit_status"] == "FAIL"
+    assert r_static_full["review_status"] == "SKIPPED"
+    disputed_static = rev_mod.apply_disputes(
+        r_static_full,
+        {
+            "AUD-01": Dispute(
+                finding_id="AUD-01",
+                task=task.name,
+                title=aud1["title"],
+                stage="audit",
+                reason="waived",
+                created_at="2026-12-31T00:00:00Z",
+            )
+        },
+    )
+    assert disputed_static["overall"] == "INCOMPLETE"
+    assert disputed_static["error"] == rev_mod.DESKTOP_REQUIRED_ERROR
+    disputed_static_md = render(disputed_static, markdown=True)
+    assert (
+        "Audit passed. Rerun with --reference-image to execute desktop review and calibration, or --review-only for static review."
+        in disputed_static_md
+    )
+    assert (
+        "Audit passed. Rerun the same check to execute review and calibration."
+        not in disputed_static_md
+    )
+
+    # 4. Passing Audit + failing Review skips Calibration and blocks false PASS via review dispute
     audit_fails = False
+    review_fails = True
+    r_rev_fail = asyncio.run(
+        rev_mod.run_qa(
+            task, rubric, rep_dir, model="m", image="img", audit_workers=1, fresh=True
+        )
+    )
+    assert r_rev_fail["audit_status"] == "PASS"
+    assert r_rev_fail["review_status"] == "FAIL"
+    assert r_rev_fail["calibration_status"] == "SKIPPED"
+    assert r_rev_fail["skip_reasons"]["calibration"] == "review failed"
+    assert r_rev_fail["overall"] == "FAIL"
+    assert cal_calls == 2
+
+    cov1 = next(f for f in r_rev_fail["findings"] if f["id"] == "coverage/COV-01")
+    disputed_cov = rev_mod.apply_disputes(
+        r_rev_fail,
+        {
+            "coverage/COV-01": Dispute(
+                finding_id="coverage/COV-01",
+                task=task.name,
+                title=cov1["title"],
+                stage="review",
+                reason="waived",
+                created_at="2026-12-31T00:00:00Z",
+            )
+        },
+    )
+    assert disputed_cov["review_status"] == "PASS"
+    assert disputed_cov["calibration_status"] == "SKIPPED"
+    assert disputed_cov["skip_reasons"]["calibration"] == "pending rerun after dispute"
+    assert disputed_cov["overall"] == "INCOMPLETE"
+    assert "Rerun the same check to execute calibration." in render(
+        disputed_cov, markdown=True
+    )
+
+    # 5. Once Audit and Review both pass, default full check runs Calibration and returns OVERALL PASS
+    review_fails = False
     r_pass = asyncio.run(
         rev_mod.run_qa(
             task, rubric, rep_dir, model="m", image="img", audit_workers=1, fresh=True
@@ -5872,4 +6056,270 @@ def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_fals
     assert r_pass["review_status"] == "PASS"
     assert r_pass["calibration_status"] == "PASS"
     assert r_pass["overall"] == "PASS"
-    assert cal_calls == 2
+    assert cal_calls == 3
+
+
+def test_audit_first_gating_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify audit-incomplete gating, --review-only gating, CUA-only bypass, and prior review finding separation."""
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.models import (
+        AuditOutput,
+        AuditResult,
+        CoverageOutput,
+        CoverageResult,
+        Dispute,
+        Effect,
+        Finding,
+        ProbeRecord,
+        SessionOutput,
+        SessionResult,
+        WorkflowItem,
+    )
+    from cua_verifier.qa.report import render
+    from cua_verifier.schema import Criterion, Rubric, SessionSpec
+
+    # 1. Audit INCOMPLETE skips Review with skip_reasons["review"] == "audit incomplete"
+    cli_task = _make_cli_task(tmp_path, "audit-inc-task")
+    _stub_passing_preflight(monkeypatch)
+    cov_calls = 0
+
+    async def zero_probe_audit(*_a: Any, **_k: Any) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(summary="no probes", findings=[]), probes=[]
+        )
+
+    async def fake_cov(*_a: Any, **_k: Any) -> CoverageResult:
+        nonlocal cov_calls
+        cov_calls += 1
+        return _cli_cov()
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", zero_probe_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+
+    rep_inc = asyncio.run(
+        rev_mod.run_qa(
+            cli_task, None, tmp_path / "rep-inc", model="m", review_only=True
+        )
+    )
+    assert rep_inc["audit_status"] == "INCOMPLETE"
+    assert rep_inc["review_status"] == "SKIPPED"
+    assert rep_inc["skip_reasons"]["review"] == "audit incomplete"
+    assert rep_inc["overall"] == "INCOMPLETE"
+    assert cov_calls == 0
+
+    # 2. --review-only with failing Audit skips Review, and disputing Audit does NOT produce false PASS
+    async def fail_audit(*_a: Any, **_k: Any) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(
+                summary="failed",
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        area="grading",
+                        title="Broken check",
+                        evidence="probe #1",
+                        fix="fix",
+                        repro_probes=[1],
+                    )
+                ],
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="a", rc=0)],
+        )
+
+    async def passthrough_assessor(
+        _m: Any, _t: Path, _d: Path, out: AuditOutput, _s: int, **_k: Any
+    ) -> AuditOutput:
+        return out
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fail_audit)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", passthrough_assessor)
+
+    rep_ro_dir = tmp_path / "rep-ro"
+    # Seed a carried-over prior review must_fix to confirm it stays separated when Review is skipped
+    rev_mod.write_report(
+        rep_ro_dir,
+        {
+            "task": cli_task.name,
+            "revision": "old",
+            "overall": "FAIL",
+            "findings": [
+                Finding(
+                    id="coverage/OLD-1",
+                    stage="review",
+                    severity="must_fix",
+                    area="coverage",
+                    title="Earlier review gap",
+                    evidence="old",
+                    fix="old fix",
+                ).model_dump()
+            ],
+        },
+    )
+    rep_ro = asyncio.run(
+        rev_mod.run_qa(
+            cli_task, None, rep_ro_dir, model="m", review_only=True, audit_workers=1
+        )
+    )
+    assert rep_ro["audit_status"] == "FAIL"
+    assert rep_ro["review_status"] == "SKIPPED"
+    assert rep_ro["skip_reasons"]["review"] == "audit failed"
+    assert cov_calls == 0
+    ro_md = render(rep_ro, markdown=True)
+    assert "1 prior open review must_fix" in ro_md
+    assert "Prior open review findings (review skipped: audit failed)" in ro_md
+
+    aud1 = next(f for f in rep_ro["findings"] if f["id"] == "AUD-01")
+    disputed_ro = rev_mod.apply_disputes(
+        rep_ro,
+        {
+            "AUD-01": Dispute(
+                finding_id="AUD-01",
+                task=cli_task.name,
+                title=aud1["title"],
+                stage="audit",
+                reason="waived",
+                created_at="2026-12-31T00:00:00Z",
+            )
+        },
+    )
+    assert disputed_ro["audit_status"] == "PASS"
+    assert disputed_ro["review_status"] == "SKIPPED"
+    assert disputed_ro["skip_reasons"]["review"] == "pending rerun after dispute"
+    assert disputed_ro["overall"] == "INCOMPLETE"
+    assert "Audit passed. Rerun the same check to execute review." in render(
+        disputed_ro, markdown=True
+    )
+
+    # 3. CUA-only task with NO deterministic verifier code (audit SKIPPED) runs Review immediately
+    cua_only = tmp_path / "cua-only-task"
+    (cua_only / "tests" / "cua" / "sessions").mkdir(parents=True)
+    (cua_only / "instruction.md").write_text("# CUA-only task\n", encoding="utf-8")
+    (cua_only / "task.toml").write_text(
+        "[task]\nname = 'cua-only-task'\n", encoding="utf-8"
+    )
+    (cua_only / "tests" / "cua" / "sessions" / "s1.toml").write_text(
+        'id = "s1"\ndescription = "Session 1"\n[[criteria]]\nid = "c1"\ndescription = "Check c1"\ntype = "binary"\n',
+        encoding="utf-8",
+    )
+    rubric = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                description="Session 1",
+                criteria=[Criterion(id="c1", description="Check c1", type="binary")],
+            )
+        ]
+    )
+    session_calls = 0
+
+    async def fake_session(
+        _m: Any,
+        _ses: SessionSpec,
+        _arch: Path,
+        _dig: str,
+        s_dir: Path,
+        *_a: Any,
+        **_k: Any,
+    ) -> SessionResult:
+        nonlocal session_calls
+        session_calls += 1
+        s_dir.mkdir(parents=True, exist_ok=True)
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+        sha = hashlib.sha256(png).hexdigest()
+        (s_dir / f"{sha}.png").write_bytes(png)
+        return SessionResult(
+            session_id="s1",
+            output=SessionOutput(
+                effects=[
+                    Effect(criterion_id="c1", frame=1, observed="ok", complete=True)
+                ],
+                findings=[],
+                notes="ok",
+            ),
+            actions=[{"frame": 1, "file": f"{sha}.png", "sha256": sha}],
+        )
+
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *_a, **_k: (
+            PreflightResult(
+                status="PASS",
+                checks=[PreflightCheck(name="cua_lint", status="PASS", detail="ok")],
+            ),
+            rubric,
+            None,
+        ),
+    )
+    monkeypatch.setattr(rev_mod, "ensure_desktop_image", lambda *_a, **_k: "sha256:img")
+    monkeypatch.setattr(
+        rev_mod, "write_snapshot", lambda _t, p: (p.write_bytes(b"tar"), p)[1]
+    )
+    monkeypatch.setattr(rev_mod, "visit_session", fake_session)
+    monkeypatch.setattr(
+        rev_mod,
+        "discover_coverage",
+        lambda *_a, **_k: asyncio.sleep(
+            0,
+            result=CoverageResult(
+                output=CoverageOutput(
+                    workflows=[
+                        WorkflowItem(
+                            area="ui",
+                            workflow="Flow",
+                            priority="core",
+                            status="tested_cua",
+                            evidence="ok",
+                        )
+                    ],
+                    findings=[],
+                    summary="ok",
+                )
+            ),
+        ),
+    )
+
+    rep_cua_only = asyncio.run(
+        rev_mod.run_qa(
+            cua_only,
+            rubric,
+            tmp_path / "rep-cua-only",
+            model="m",
+            image="img",
+            review_only=True,
+        )
+    )
+    assert rep_cua_only["audit_status"] == "SKIPPED"
+    assert rep_cua_only["review_status"] == "PASS"
+    assert session_calls == 1
+
+    # 4. Blocked report with skipped stages must never claim Audit passed or overwrite skip_reasons
+    blocked_report = {
+        "task": "blocked-task",
+        "task_kind": "cua",
+        "mode": "full",
+        "revision": "blocked",
+        "overall": "INCOMPLETE",
+        "preflight_status": "SKIPPED",
+        "audit_status": "SKIPPED",
+        "review_status": "SKIPPED",
+        "calibration_status": "SKIPPED",
+        "skip_reasons": {
+            "preflight": "invalid --params",
+            "audit": "invalid --params",
+            "review": "invalid --params",
+            "calibration": "invalid --params",
+        },
+        "error": "Invalid --params JSON",
+        "findings": [],
+    }
+    blocked_md = render(blocked_report, markdown=True)
+    assert "Audit passed" not in blocked_md
+    assert "Next step" not in blocked_md
+    recomputed_blocked = rev_mod.apply_disputes(blocked_report, {})
+    assert recomputed_blocked["overall"] == "INCOMPLETE"
+    assert recomputed_blocked["skip_reasons"]["review"] == "invalid --params"

@@ -711,7 +711,7 @@ def _add_check_parser(
     check_p.add_argument(
         "--run-all",
         action="store_true",
-        help="Run calibration even if audit or review failed or was incomplete",
+        help="Run review and calibration even if an earlier stage failed or was incomplete",
     )
     check_p.add_argument(
         "--json", action="store_true", help="Print the full report as JSON on stdout"

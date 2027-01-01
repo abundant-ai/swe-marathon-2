@@ -35,6 +35,7 @@ task-verify check "$task" --review-only                   # Preflight, audit, an
 task-verify check "$task" --calibrate-only                # Calibration only (--cases, --challenges, or cached plans)
 task-verify check "$task" --criterion onelab_parameters   # Scope review and calibration to one CUA criterion
 task-verify check "$task" --fresh                         # Ignore cached audit, coverage, sessions, and variants
+task-verify check "$task" --run-all                       # Run review and calibration even if an earlier stage fails
 task-verify check "$task" --backend modal --concurrency 8 # Run natively on remote x86_64 Modal Sandboxes (requires [modal] extra)
 task-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
@@ -63,6 +64,8 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
    - Executes working, defective, and `injection_pair` variants through the production `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`).
    - Automatically `SKIPPED` on CLI-only tasks (so CLI-only tasks achieve `OVERALL PASS` without `--reference-image`).
 
+Stages are progressively gated by default: when Audit fails or is incomplete, Review and Calibration are skipped; when Review fails or is incomplete, Calibration is skipped (offline `--cases`-only scoring without `--challenges` is exempt). Pass `--run-all` to run Audit, Review, and Calibration regardless of earlier stage failures.
+
 ## Exit codes and reports
 
 All stages report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can pass focused runs (`--preflight-only`, `--audit-only`, `--review-only`) but never clears a full run. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
@@ -84,4 +87,4 @@ task-verify dispute "$report_dir" AUD-003 --reason "Expected architectural excep
 task-verify dispute "$report_dir" AUD-003 --withdraw
 ```
 
-Disputes are stored in `<report>/disputes.json` and rendered transparently under `## Disputed (manually waived)` in `report.md` and `report.json`. Once every remaining blocking audit/review finding is disputed, the verdict flips to `PASS (manually verified)` (exit `0`), and subsequent reruns skip retesting already-disputed IDs. Preflight and calibration failures cannot be disputed.
+Disputes are stored in `<report>/disputes.json` and rendered transparently under `## Disputed (manually waived)` in `report.md` and `report.json`. Once every remaining blocking audit/review finding is disputed and all required stages have run, the verdict flips to `PASS (manually verified)` (exit `0`), and subsequent reruns skip retesting already-disputed IDs. If Review or Calibration was skipped because an earlier stage failed, disputing those blockers moves the verdict to `INCOMPLETE` (`pending rerun after dispute`, exit `2`) until you rerun to execute the skipped stages. Preflight and calibration failures cannot be disputed.

@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Awaitable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,6 +125,7 @@ class _RunConfig:
     coverage_report_sha: str | None = None
     coverage_report_label: str | None = None
     audit_workers: int | None = None
+    run_all: bool = False
 
 
 @dataclass
@@ -136,6 +138,7 @@ class _ReviewOutputs:
     session_dirs: dict[str, Path] = field(default_factory=dict)
     session_errors: dict[str, str] = field(default_factory=dict)
     proposed_plans: dict[str, list[Challenges]] = field(default_factory=dict)
+    review_skipped_reason: str | None = None
 
 
 def _short_hash(obj: Any) -> str:
@@ -405,6 +408,14 @@ def save_disputes(report_dir: Path, disputes: dict[str, Dispute]) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def _review_skip_reason(audit_status: str) -> str:
+    if audit_status == "FAIL":
+        return "audit failed"
+    if audit_status == "INCOMPLETE":
+        return "audit incomplete"
+    return ""
+
+
 def _calibration_skip_reason(audit_status: str, review_status: str) -> str:
     gate_blocks: list[str] = []
     for label, st in (("audit", audit_status), ("review", review_status)):
@@ -520,6 +531,22 @@ def apply_disputes(
             and updated.get("task_kind") == "cua"
             and updated.get("image") is None
         )
+        review_expected = mode in ("full", "review") if mode is not None else False
+        missing_review = review_expected and review_status == "SKIPPED"
+        if missing_review and audit_status != "SKIPPED":
+            rev_gate_reason = _review_skip_reason(audit_status)
+            if not rev_gate_reason:
+                updated["skip_reasons"] = {
+                    **(updated.get("skip_reasons") or {}),
+                    "review": "pending rerun after dispute",
+                }
+            elif (updated.get("skip_reasons") or {}).get(
+                "review"
+            ) == "pending rerun after dispute":
+                updated["skip_reasons"] = {
+                    **(updated.get("skip_reasons") or {}),
+                    "review": rev_gate_reason,
+                }
         missing_calibration = (
             full_run
             and updated.get("task_kind") == "cua"
@@ -545,6 +572,7 @@ def apply_disputes(
             active
             and all(s == "PASS" for s in active)
             and not missing_desktop
+            and not missing_review
             and not missing_calibration
             and not updated.get("error")
         ):
@@ -928,18 +956,22 @@ def _format_agent_error(
 
 
 async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
-    """Run verifier code audit, coverage discovery, and reference desktop sessions in parallel."""
+    """Run verifier code audit, coverage discovery, and reference desktop sessions (audit-first unless --run-all)."""
     if not cfg.model:
         raise ValueError("Provide --model (or TASK_QA_MODEL) to run QA review")
 
     outputs = _ReviewOutputs()
-    total_left = max(1, int(cfg.deadline - time.monotonic()))
-    review_seconds = (
-        total_left
-        if not cfg.run_calibration or not cfg.digest
-        else min(total_left, max(15, int(total_left * 0.6)))
-    )
-    review_deadline = time.monotonic() + review_seconds
+
+    def _compute_review_deadline() -> float:
+        left_now = max(1, int(cfg.deadline - time.monotonic()))
+        secs = (
+            left_now
+            if not cfg.run_calibration or not cfg.digest
+            else min(left_now, max(15, int(left_now * 0.6)))
+        )
+        return time.monotonic() + secs
+
+    review_deadline = _compute_review_deadline()
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     shared_ctx: dict[str, Any] = {
@@ -1491,16 +1523,42 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
             outputs.sessions[session.id] = result
             _write_json_atomic(s_file, result.model_dump_json(indent=2))
 
+    def _make_review_jobs() -> list[Awaitable[None]]:
+        review_jobs: list[Awaitable[None]] = []
+        if not (cfg.selected and cfg.digest):
+            review_jobs.append(run_coverage_job())
+        if cfg.has_cua and cfg.digest:
+            review_jobs.extend(
+                run_session_job(i, s) for i, s in enumerate(cfg.target_sessions, 1)
+            )
+        return review_jobs
+
+    if cfg.run_audit and cfg.run_review and not cfg.run_all:
+        # Run text-only verifier Audit first so expensive Coverage and desktop
+        # Reference Sessions are never wasted when Audit has open blockers (override: --run-all).
+        await run_audit_job()
+        pre_audit_report = _build_report(
+            replace(cfg, run_review=False, run_calibration=False), outputs, [], None
+        )
+        gate_reason = _review_skip_reason(pre_audit_report["audit_status"])
+        if gate_reason:
+            outputs.review_skipped_reason = gate_reason
+            print(
+                f"Review · skipped ({gate_reason}; pass --run-all to force)",
+                file=sys.stderr,
+            )
+            return outputs
+        review_deadline = _compute_review_deadline()
+        review_jobs = _make_review_jobs()
+        if review_jobs:
+            await asyncio.gather(*review_jobs)
+        return outputs
+
     jobs = []
     if cfg.run_audit:
         jobs.append(run_audit_job())
     if cfg.run_review:
-        if not (cfg.selected and cfg.digest):
-            jobs.append(run_coverage_job())
-        if cfg.has_cua and cfg.digest:
-            jobs.extend(
-                run_session_job(i, s) for i, s in enumerate(cfg.target_sessions, 1)
-            )
+        jobs.extend(_make_review_jobs())
     if jobs:
         await asyncio.gather(*jobs)
     return outputs
@@ -2266,6 +2324,7 @@ async def run_qa(
             coverage_report_sha=coverage_report_sha,
             coverage_report_label=coverage_report_label,
             audit_workers=audit_workers,
+            run_all=run_all,
         )
         reuse_plans = (
             not fresh
@@ -2279,6 +2338,12 @@ async def run_qa(
             if not (run_audit or run_review)
             else await _run_audit_and_review(cfg)
         )
+        if outputs.review_skipped_reason is not None:
+            cfg.skip_reasons["review"] = outputs.review_skipped_reason
+            run_review = False
+            cfg = replace(cfg, run_review=False)
+            if prior_plans and not outputs.proposed_plans:
+                outputs.proposed_plans = dict(prior_plans)
         if (
             not run_review
             and not run_calibration
@@ -2286,7 +2351,12 @@ async def run_qa(
             and not outputs.proposed_plans
         ):
             outputs.proposed_plans = dict(prior_plans)
-        if run_calibration and not run_all and run_mode == "full" and cases is None:
+        if (
+            run_calibration
+            and not run_all
+            and run_mode == "full"
+            and (cases is None or supplied_plan is not None)
+        ):
             pre_report = _build_report(
                 replace(cfg, run_calibration=False), outputs, [], None
             )
