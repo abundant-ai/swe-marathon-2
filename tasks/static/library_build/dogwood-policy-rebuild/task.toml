@@ -1,0 +1,52 @@
+schema_version = "1.4"
+artifacts = ["/app/dogwood-rebuild", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_dogwood-policy-rebuild"
+description = "Reimplement, clean-room, the command-line tool of Dogwood 1.2.0, a temporal policy language for AI agents' tool calls first published in 2026, from its guide and an execute-only build."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work, the later build of the rebuild and its runs have none. Only the two image builds fetch their pinned inputs: system packages, the pinned Dogwood 1.2.0 release, a pinned Rust toolchain and the locked crates."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/fsmaint/fsmaint-reserve"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/fsmaint/fsmaint-reserve --begin"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/fsmaint/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

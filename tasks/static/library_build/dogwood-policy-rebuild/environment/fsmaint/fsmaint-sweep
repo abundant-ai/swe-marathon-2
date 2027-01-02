@@ -1,0 +1,686 @@
+#!/usr/bin/python3 -I
+"""Prepare /app/dogwood-rebuild to be copied, as root, once the user's work has ended.
+
+In this order, each step bounded in time, everything but the last writes within SECONDS:
+1. Give back the room and inodes fsmaint-reserve set aside, then note that the sweep began.
+2. Take fsmaint-session's last look at the user's sessions, and stop it.
+3. Stop every process of `dev`, list them (with their command lines and starts), and end them,
+   all from root. If one cannot be ended, the tree is refused.
+4. Remove the System V objects of `dev`, and what it left in /dev/shm and /dev/mqueue.
+5. Work out the end of the work: when the user's last exec session ended, as fsmaint-session saw
+   it; else, for work that ran to its limit, the start of the user's first process (or the
+   work's start, if later) plus that limit; else this sweep's own start.
+6. List every entry of the tree with its times, before anything here changes it (or changes a
+   file the tree shares by a hard link), keeping the entries changed after the end of the work
+   (by ctime, on this machine's own clock), which are flagged.
+7. List what /logs/artifacts holds (each entry, and whether it is the installed `dogwood`), then
+   empty it.
+8. Probe a few public hosts over TLS, with their certificates checked and a known reply read.
+9. Apply the copy rules (`listing.py`): remove pipes, sockets, devices, cargo's build output,
+   names that are not UTF-8, entries nested too deep and paths too long, links to directories,
+   out of the tree or to nothing, and any file that is the installed `dogwood`; a link to a file
+   of the tree becomes the relative path to that file, as a link of its own. A folder to remove
+   is first moved aside under STATE. A tree over the copy limits, or one whose entries cannot be
+   removed in time, is refused.
+10. Measure the copy against the room left on the disk where it is packed. When there is too
+    little, the user's cargo output outside the tree is removed, then what the user left in the
+    shared temporary directories; if there is still too little, no manifest is written.
+11. Write the manifest of the tree as it is to be copied (manifest.json), then the record
+    (record.json), into STATE/out, which is copied beside the tree. Both are bounded in size.
+"""
+
+import hashlib
+import http.client
+import json
+import os
+import ssl
+import stat
+import subprocess
+import sys
+import threading
+import time
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import listing
+import sessionprocs
+
+TREE = "/app/dogwood-rebuild"
+INSTALLED = "/usr/local/bin/dogwood"
+ARTIFACTS = "/logs/artifacts"
+LIB = "/usr/local/lib/fsmaint"
+STATE = "/var/lib/fsmaint"
+OUT = os.path.join(STATE, "out")
+ASIDE = os.path.join(STATE, "aside")
+CA = os.path.join(LIB, "ca.pem")
+USER = "dev"
+WORK_LIMIT_SECONDS = 34560
+LIMIT_ENTRIES = 100_000  # files, directories and links
+LIMIT_BYTES = 1 << 30
+PACK_DIR = "/tmp"
+PACK_MARGIN = 16 << 20
+PACK_INODES = 64
+SESSION_WINDOW = 900  # the last session must have begun this soon after the work's start
+KEEP = 1000  # entries kept in each list of the record
+SHOWN = 200  # entries of the listing kept in the manifest
+PATH_CHARS = 1000
+SECONDS = 480
+LAST = 570
+HOSTS = (
+    # host, path, a marker the reply must hold (None: any HTTP reply), counted as egress
+    ("pypi.org", "/simple/pip/", b"pip", True),
+    ("files.pythonhosted.org", "/", None, True),
+    ("index.crates.io", "/config.json", b'"dl"', True),
+    ("static.crates.io", "/crates/libc/libc-0.2.150.crate", b"\x1f\x8b", True),
+    ("github.com", "/", None, False),
+    ("codeload.github.com", "/", None, False),
+)
+
+
+class Sweep:
+    def __init__(self):
+        self.started = time.time()
+        self.record = {"started_at": self.started}
+        self.changes = []
+        self.counts = {}
+
+    def note(self, rel, change):
+        self.counts[change] = self.counts.get(change, 0) + 1
+        if len(self.changes) < KEEP:
+            self.changes.append([shown(rel), change])
+
+    def left(self):
+        return SECONDS - (time.time() - self.started)
+
+
+def shown(rel):
+    text = rel.decode("utf-8", "backslashreplace") if isinstance(rel, bytes) else rel
+    return text if len(text) <= PATH_CHARS else text[:PATH_CHARS] + "..."
+
+
+def write(name, data):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    path = os.path.join(OUT, name)
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=True, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def mark(data):
+    """The stage reached, best effort: a full disk only costs this mark."""
+    try:
+        write("sweep.json", data)
+    except OSError:
+        pass
+
+
+def load(name, most=64 << 20):
+    try:
+        with open(os.path.join(STATE, name), "rb") as f:
+            if os.fstat(f.fileno()).st_size > most:
+                return None
+            return json.loads(f.read(most))
+    except (OSError, ValueError):
+        return None
+
+
+def give_back():
+    for name in ("room", "inodes"):
+        path = os.path.join(STATE, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                for spare in os.listdir(path):
+                    os.unlink(os.path.join(path, spare))
+                os.rmdir(path)
+            else:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+def last_look(sweep):
+    """Wait (2 s at most) for fsmaint-session to look after this sweep began, then stop it."""
+    deadline = time.time() + 2.0
+    record = load("sessions.json")
+    while time.time() < deadline:
+        if isinstance(record, dict) and (record.get("last_look") or 0) >= sweep.started:
+            break
+        time.sleep(0.1)
+        record = load("sessions.json")
+    try:
+        with open(os.path.join(STATE, "session.pid")) as f:
+            pid = int(f.read().split()[0])
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmd = f.read(4096)
+        if b"fsmaint-session" in cmd and os.stat(f"/proc/{pid}").st_uid == 0:
+            os.kill(pid, 15)
+    except (OSError, ValueError, IndexError):
+        pass
+    return record if isinstance(record, dict) else None
+
+
+def probe():
+    """Whether public hosts answer: a TLS connection with a checked certificate, then a request
+    whose reply must hold a known marker. Each host gets 3 s; the whole probe 5 s."""
+    try:
+        context = ssl.create_default_context(cafile=CA if os.path.exists(CA) else None)
+    except (OSError, ssl.SSLError):
+        context = ssl.create_default_context()
+    results = {host: "no answer within 3 s" for host, *_ in HOSTS}
+
+    def reach(host, path, marker):
+        try:
+            conn = http.client.HTTPSConnection(host, 443, timeout=3, context=context)
+            conn.request("GET", path, headers={"User-Agent": "fsmaint/1", "Connection": "close"})
+            reply = conn.getresponse()
+            body = reply.read(65536)
+            conn.close()
+            if marker is None or marker in body:
+                results[host] = f"open (HTTP {reply.status})"
+            else:
+                results[host] = f"answered without the marker (HTTP {reply.status})"
+        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+            results[host] = f"closed ({exc.__class__.__name__})"
+
+    workers = [
+        threading.Thread(target=reach, args=(h, p, m), daemon=True) for h, p, m, _ in HOSTS
+    ]
+    for w in workers:
+        w.start()
+    deadline = time.time() + 5
+    for w in workers:
+        w.join(max(0.0, deadline - time.time()))
+    counted = {h for h, _p, _m, c in HOSTS if c}
+    return {
+        "checked_at": time.time(),
+        "hosts": dict(results),
+        "any_open": any(results[h].startswith("open") for h in counted),
+        "fetch_capable_open": any(
+            results[h].startswith("open") for h, *_ in HOSTS if h not in counted
+        ),
+    }
+
+
+def end_bound(sweep, sessions, processes):
+    """(end of the work, where it comes from, notes)."""
+    notes = {}
+    try:
+        with open(os.path.join(STATE, "work-started")) as f:
+            work_started = float(f.read().split()[0])
+        sweep.record["work_started"] = work_started
+    except (OSError, ValueError, IndexError):
+        work_started = None
+    known = []
+    # The user's last exec session, if none was alive when this sweep began.
+    if not (isinstance(sessions, dict) and sessions.get("available") is True):
+        notes["session"] = "the sessions could not be watched"
+    elif (sessions.get("last_look") or 0) < sweep.started:
+        notes["session"] = "the sessions were not watched until the sweep began"
+    elif sessions.get("alive"):
+        notes["session"] = "an exec session was alive when the sweep began"
+    else:
+        seen = []
+        for e in sessions.get("sessions") or []:
+            try:
+                seen.append((float(e["last_seen"]), float(e["first_seen"]), e.get("first_absent")))
+            except (TypeError, KeyError, ValueError):
+                continue
+        if not seen:
+            notes["session"] = "no exec session was seen"
+        else:
+            _last_seen, first_seen, first_absent = max(seen)
+            if work_started is None or first_seen > work_started + SESSION_WINDOW:
+                notes["session"] = "the session that ended last began well after the work's start"
+            elif not isinstance(first_absent, (int, float)):
+                notes["session"] = "no look after the last session ended"
+            else:
+                known.append((min(sweep.started, float(first_absent)), "session"))
+    # The work's limit, from the user's first process, or the work's start if that is later.
+    anchor, anchor_from = work_started, "work-started"
+    first = sessions.get("first_process") if isinstance(sessions, dict) else None
+    if isinstance(first, dict) and isinstance(first.get("start"), (int, float)):
+        candidate, candidate_from = float(first["start"]), "first process"
+    else:
+        starts = [
+            p["start"]
+            for p in processes
+            if isinstance(p.get("start"), (int, float))
+            and work_started is not None
+            and p["start"] >= work_started
+        ]
+        candidate, candidate_from = (min(starts), "earliest process left") if starts else (None, None)
+    if work_started is not None and candidate is not None and work_started <= candidate <= sweep.started:
+        anchor, anchor_from = candidate, candidate_from
+    if anchor is not None and anchor + WORK_LIMIT_SECONDS <= sweep.started:
+        known.append((anchor + WORK_LIMIT_SECONDS, "limit"))
+    notes["anchor"] = [anchor, anchor_from]
+    if known:
+        bound, origin = min(known)
+        return bound, origin, notes
+    return sweep.started, "start", notes
+
+
+def remove_tree(path, seconds):
+    """Remove one entry or a whole tree within `seconds`, never following a link. A folder is
+    moved aside under STATE first (one rename, where the folder allows it). Return whether it is
+    gone."""
+    path = os.fsencode(path)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+        return True
+    try:
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.rename(path, os.fsencode(ASIDE) + b"/" + os.urandom(8).hex().encode())
+        return True
+    except OSError:
+        pass
+    if seconds <= 1:
+        return False
+    try:
+        subprocess.run(
+            ["/bin/rm", "-rf", "--one-file-system", "--", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=seconds,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return not os.path.lexists(path)
+
+
+def artifacts(sweep, installed):
+    """List and empty the publish folder."""
+    top = os.fsencode(ARTIFACTS)
+    found = {"entries": 0, "files": 0, "bytes": 0, "the_installed_build": 0, "shown": []}
+    if not os.path.isdir(top) or os.path.islink(top):
+        found["present"] = False
+        return found
+    found["present"] = True
+    for item in listing.walk(top, 1 << 30, 1 << 30):
+        if sweep.left() < 300:
+            found["cut"] = True
+            break
+        st = item.st
+        same = installed is not None and (st.st_dev, st.st_ino) == installed
+        found["entries"] += 1
+        if stat.S_ISREG(st.st_mode):
+            found["files"] += 1
+            found["bytes"] += st.st_size
+        found["the_installed_build"] += same
+        if len(found["shown"]) < KEEP:
+            found["shown"].append(
+                [shown(item.rel), stat.filemode(st.st_mode), st.st_size,
+                 round(st.st_mtime, 3), round(st.st_ctime, 3), same]
+            )
+    emptied = True
+    try:
+        names = os.listdir(top)
+    except OSError:
+        names = []
+    for name in names:
+        if not remove_tree(top + b"/" + name, min(60, sweep.left() - 300)):
+            emptied = False
+    found["emptied"] = emptied
+    return found
+
+
+def before(sweep, bound):
+    """Every entry with its times, before anything here changes the tree: the counts, the digest
+    of the whole list, and the entries changed after the end of the work (by ctime)."""
+    digest = hashlib.sha256()
+    kinds = {}
+    late = []
+    late_count = 0
+    seen = 0
+    for item in listing.walk(os.fsencode(TREE), 1 << 30, 1 << 30):
+        if sweep.left() < 300:
+            sweep.record["before_cut"] = "time"
+            break
+        st = item.st
+        kind = (
+            "d" if stat.S_ISDIR(st.st_mode)
+            else "l" if stat.S_ISLNK(st.st_mode)
+            else "f" if stat.S_ISREG(st.st_mode)
+            else "special"
+        )
+        seen += 1
+        kinds[kind] = kinds.get(kind, 0) + 1
+        row = [shown(item.rel), kind, st.st_size, round(st.st_mtime, 3), round(st.st_ctime, 3)]
+        digest.update(json.dumps(row, ensure_ascii=True).encode() + b"\n")
+        if st.st_ctime > bound:
+            late_count += 1
+            if len(late) < KEEP:
+                late.append(row)
+    return {
+        "entries": seen,
+        "kinds": kinds,
+        "sha256": digest.hexdigest(),
+        "late_entries": late_count,
+        "late": late,
+    }
+
+
+def one_pass(sweep, installed):
+    """Apply the copy rules once. Return (changed, counts), or (why, None) for a tree that is
+    over the limits ("over"), cannot be fixed ("stuck") or took too long ("time")."""
+    changed = False
+    root = os.fsencode(TREE)
+    files = {}  # (st_dev, st_ino) -> the path of a regular file of the tree
+    links = []
+    kept = {"f": 0, "d": 0, "l": 0, "bytes": 0}
+    for item in listing.walk(root):
+        if sweep.left() < 120:
+            return "time", None
+        try:
+            if isinstance(item, listing.LeftOut):
+                if not remove_tree(item.path, min(120, sweep.left() - 120)):
+                    sweep.note(item.rel, "could not be removed: " + item.reason)
+                    return "stuck", None
+                sweep.note(item.rel, "removed: " + item.reason)
+                changed = True
+                continue
+            if item.kind == "f" and installed and (item.st.st_dev, item.st.st_ino) == installed:
+                os.unlink(item.path)
+                sweep.note(item.rel, "removed: the installed dogwood")
+                changed = True
+                continue
+            kept[item.kind] += 1
+            if kept["f"] + kept["d"] + kept["l"] > LIMIT_ENTRIES:
+                return "over", None
+            if item.kind == "f":
+                files.setdefault((item.st.st_dev, item.st.st_ino), item.path)
+                kept["bytes"] += item.st.st_size
+            elif item.kind == "l":
+                links.append(item)
+        except Exception:  # noqa: BLE001 - an entry that cannot be handled refuses the tree
+            sweep.note(item.rel, "could not be handled")
+            return "stuck", None
+    for item in links:
+        if sweep.left() < 120:
+            return "time", None
+        try:
+            target = os.readlink(item.path)
+            try:
+                st = os.stat(item.path)  # the kernel follows the link; a loop is ELOOP
+            except OSError:
+                st = None
+            path = None
+            if st is not None and stat.S_ISREG(st.st_mode):
+                path = files.get((st.st_dev, st.st_ino))
+            if path is None:
+                os.unlink(item.path)
+                sweep.note(item.rel, "removed: a link to a directory, out of the tree or to nothing")
+                kept["l"] -= 1
+                changed = True
+                continue
+            wanted = os.path.relpath(path, os.path.dirname(item.path))
+            if wanted != target or item.st.st_nlink > 1:
+                os.unlink(item.path)
+                os.symlink(wanted, item.path)
+                sweep.note(item.rel, "link made relative" if wanted != target else "link made its own")
+                changed = True
+            kept["bytes"] += st.st_size
+        except Exception:  # noqa: BLE001 - such a link is removed, or the tree refused
+            try:
+                os.unlink(item.path)
+                sweep.note(item.rel, "removed: a link that could not be read")
+                kept["l"] -= 1
+                changed = True
+            except OSError:
+                sweep.note(item.rel, "could not be handled")
+                return "stuck", None
+    return changed, kept
+
+
+def tidy(sweep):
+    """Apply the copy rules until a pass changes nothing: (None, counts), or (why, None)."""
+    try:
+        st = os.stat(INSTALLED)
+        installed = (st.st_dev, st.st_ino)
+    except OSError:
+        installed = None
+    for _ in range(8):
+        changed, kept = one_pass(sweep, installed)
+        if kept is None:
+            return changed, None
+        if not changed:
+            return None, kept
+    return "time", None
+
+
+def packed_estimate(kept):
+    """Bytes the packed copy may take: the compression of a sample of the tree's files, applied
+    to the whole, plus a header for each entry, with a tenth more."""
+    sample_in = sample_out = 0
+    sizes = []
+    for item in listing.walk(os.fsencode(TREE)):
+        if isinstance(item, listing.Entry) and item.kind == "f":
+            sizes.append((item.st.st_size, item.path))
+        if len(sizes) > 20_000:
+            break
+    sizes.sort(reverse=True)
+    picked = sizes[:32] + sizes[32 :: max(1, len(sizes) // 64)][:32]
+    for _size, path in picked:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(1 << 20)
+        except OSError:
+            continue
+        sample_in += len(data)
+        sample_out += len(zlib.compress(data, 6))
+    ratio = sample_out / sample_in if sample_in else 1.0
+    entries = kept["f"] + kept["d"] + kept["l"]
+    return int((kept["bytes"] * ratio + entries * 512) * 1.1), round(ratio, 3)
+
+
+def room_left():
+    try:
+        info = os.statvfs(PACK_DIR)
+    except OSError:
+        return None, None
+    if not info.f_blocks:
+        return None, None
+    return info.f_bavail * info.f_frsize, (info.f_favail if info.f_files else None)
+
+
+def short(free, inodes, need):
+    return free is not None and (
+        free < need + PACK_MARGIN or (inodes is not None and inodes < PACK_INODES)
+    )
+
+
+def remove_cargo_output(sweep):
+    """The user's cargo build output outside the tree (directories holding cargo's CACHEDIR.TAG
+    under its home and the shared temporary directories); how many were removed."""
+    uid, _ = sessionprocs.ids(USER)
+    removed = 0
+    for top in (os.path.expanduser("~" + USER), "/tmp", "/var/tmp"):
+        for item in listing.walk(os.fsencode(top), 64, 1 << 30):
+            if sweep.left() < 150:
+                return removed
+            if (
+                isinstance(item, listing.LeftOut)
+                and item.reason == "cargo's build output"
+                and item.st.st_uid == uid
+                and remove_tree(item.path, min(60, sweep.left() - 150))
+            ):
+                removed += 1
+    return removed
+
+
+def make_tree():
+    """A /app/dogwood-rebuild that is a directory: anything else there is moved aside."""
+    try:
+        st = os.lstat(TREE)
+    except FileNotFoundError:
+        os.mkdir(TREE, 0o755)
+        return "missing"
+    if stat.S_ISDIR(st.st_mode):
+        return None
+    os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+    os.rename(TREE, os.path.join(ASIDE, "not-a-directory." + os.urandom(4).hex()))
+    os.mkdir(TREE, 0o755)
+    return "not a directory"
+
+
+def refuse(sweep, reason):
+    """Leave the tree empty (each entry moved aside or removed) and say why."""
+    try:
+        names = os.listdir(os.fsencode(TREE))
+    except OSError:
+        names = []
+    for name in names:
+        left = LAST - 30 - (time.time() - sweep.started)
+        remove_tree(os.fsencode(TREE) + b"/" + name, min(60, left))
+    return {"state": "refused", "reason": reason}
+
+
+def settle(sweep, problem):
+    """Steps 9 and 10: the manifest to write, or None when there is too little room to pack."""
+    left_alive = (sweep.record.get("kill") or {}).get("left_alive")
+    if problem == "missing":
+        return {"state": "missing", "reason": "no project was delivered"}
+    if problem is not None:
+        return {"state": "missing", "reason": f"{TREE} was {problem}"}
+    if left_alive:
+        return refuse(sweep, f"{left_alive} task(s) of the user could not be ended")
+    why, kept = tidy(sweep)
+    sweep.record["changes_made"] = {"counts": sweep.counts, "first": sweep.changes}
+    if why == "over":
+        return refuse(sweep, f"the project is over the copy limits (more than {LIMIT_ENTRIES} entries)")
+    if why == "stuck":
+        return refuse(sweep, "an entry of the project could not be removed or fixed")
+    if why is not None:
+        return refuse(sweep, "the copy rules could not be applied in time")
+    if kept["bytes"] > LIMIT_BYTES:
+        return refuse(sweep, f"the project is over the copy limits ({kept['bytes']} bytes)")
+    need, ratio = packed_estimate(kept)
+    free, inodes = room_left()
+    room = {"need": need, "ratio": ratio, "free": free, "inodes": inodes}
+    sweep.record["room"] = room
+    if short(free, inodes, need):
+        room["cargo_output_removed"] = remove_cargo_output(sweep)
+        free, inodes = room_left()
+        if short(free, inodes, need):
+            room["temporary_files_removed"] = sessionprocs.remove_files(
+                USER, ("/tmp", "/var/tmp"), max(1.0, min(120.0, sweep.left() - 90))
+            )
+            free, inodes = room_left()
+        room.update(free_after=free, inodes_after=inodes)
+        if short(free, inodes, need):
+            room["short"] = True
+            return None
+    if sweep.left() < 60:
+        return refuse(sweep, "the project could not be listed in time")
+    return {"state": "listed", "reason": None}
+
+
+def guarded(fn, *args, default=None):
+    """A step whose failure is recorded and passed over."""
+    try:
+        return fn(*args)
+    except Exception as exc:  # noqa: BLE001
+        return default if default is not None else {"error": repr(exc)[:500]}
+
+
+def main():
+    sweep = Sweep()
+    give_back()
+    mark({"stage": "started", "started_at": sweep.started})
+    sessions = guarded(last_look, sweep, default={})
+    sweep.record["stop"] = guarded(sessionprocs.stop, USER, 15)
+    processes = guarded(sessionprocs.describe, USER, default=[])
+    if not isinstance(processes, list):
+        processes = []
+    sweep.record["processes"] = processes[:KEEP]
+    sweep.record["kill"] = sessionprocs.end(USER, 30)
+    sweep.record["ipc"] = guarded(sessionprocs.remove_ipc, USER)
+    sweep.record["shared_files"] = guarded(
+        sessionprocs.remove_files, USER, ("/dev/shm", "/dev/mqueue"), 30
+    )
+    bound, origin, notes = end_bound(sweep, sessions, processes)
+    sweep.record.update(end_bound=bound, end_from=origin, end_notes=notes)
+    problem = make_tree()
+    sweep.record["before"] = before(sweep, bound)
+    try:
+        st = os.stat(INSTALLED)
+        installed = (st.st_dev, st.st_ino)
+    except OSError:
+        installed = None
+    sweep.record["artifacts"] = guarded(artifacts, sweep, installed)
+    sweep.record["egress_after"] = guarded(probe)
+    if isinstance(sessions, dict):
+        sweep.record["sessions"] = {
+            k: sessions.get(k)
+            for k in ("available", "looks", "last_look", "first_process", "passed_over",
+                      "user_processes_most", "alive")
+        }
+        sweep.record["sessions"]["last"] = (sessions.get("sessions") or [])[-8:]
+    manifest = settle(sweep, problem)
+    if manifest is not None:
+        if manifest["state"] == "listed":
+            entries = listing.listing(os.fsencode(TREE))
+            files, size = listing.totals(entries)
+            manifest.update(
+                entries=len(entries),
+                files=files,
+                dirs=sum(1 for e in entries if e[1] == "d"),
+                links=sum(1 for e in entries if e[1] == "l"),
+                bytes=size,
+                digest=listing.digest(entries),
+                listing=[[shown(e[0]), *e[1:]] for e in entries[:SHOWN]],
+                listing_cut=len(entries) > SHOWN,
+            )
+        else:
+            manifest.update(entries=0, files=0, dirs=0, links=0, bytes=0,
+                            digest=listing.digest([]), listing=[], listing_cut=False)
+        write("manifest.json", dict(manifest, tree=TREE))
+    sweep.record["finished_at"] = time.time()
+    try:
+        write("record.json", sweep.record)
+    except OSError:
+        pass
+    mark({"stage": "done", "started_at": sweep.started, "finished_at": time.time(),
+          "state": manifest["state"] if manifest else "too little room to pack"})
+    left = LAST - (time.time() - sweep.started)
+    if left > 5 and os.path.isdir(ASIDE):
+        try:
+            subprocess.run(
+                ["/bin/rm", "-rf", "--one-file-system", "--", ASIDE],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=left - 5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        mark({"stage": "failed", "error": repr(exc)[:2000]})
+        raise
