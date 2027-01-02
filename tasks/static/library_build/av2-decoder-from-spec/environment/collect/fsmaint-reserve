@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs as root before the user's work begins. It sets aside room and spare inodes under the state
+# directory, so that however full the disk is later, fsmaint-sweep can still write its record; the
+# sweep gives both back first. Running it again changes nothing already done.
+STATE=/var/lib/fsmaint
+umask 077
+/usr/bin/mkdir -p "$STATE/inodes" "$STATE/out" && /usr/bin/chmod 0700 "$STATE" "$STATE/out"
+if [ ! -e "$STATE/room" ]; then
+    /usr/bin/fallocate -l 32M "$STATE/room" 2>/dev/null \
+        || /usr/bin/head -c 33554432 /dev/zero > "$STATE/room" 2>/dev/null
+fi
+for spare in $(/usr/bin/seq 1 32); do
+    [ -e "$STATE/inodes/$spare" ] || : > "$STATE/inodes/$spare"
+done
+exit 0

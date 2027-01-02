@@ -1,0 +1,545 @@
+#!/usr/bin/python3 -I
+"""Prepare /app/decoder to be copied, as root, once the user's work has ended.
+
+Every step is bounded in time, and the whole sweep finishes within SECONDS:
+1. Give back the room and inodes fsmaint-reserve set aside.
+2. Stop every task of the user `dev` (every thread of every process, a process whose first thread has
+   exited included), then kill them all, repeating until none is alive. If one is still alive, the
+   tree is refused: it is moved aside unread, and the manifest says so.
+3. Make sure /app/decoder is a folder (anything else there is moved aside).
+4. Apply the copy rules, walking the tree without recursion and without following links:
+   - names that are not UTF-8, entries nested deeper than MAX_DEPTH, paths longer than MAX_PATH bytes,
+     pipes, sockets and devices go;
+   - build outputs go: decoder/bin/, folders Cargo marks with CACHEDIR.TAG, ELF files, static
+     archives, and files named *.o, *.a, *.so, *.rlib or *.rmeta; so do files over MAX_FILE bytes;
+   - a file with more than one name becomes a file of its own under each name;
+   - a link to a regular file inside the tree becomes a copy of that file; every other link goes.
+   A tree with more than LIMIT_ENTRIES entries or LIMIT_BYTES bytes left after these rules, one whose
+   entries cannot be handled, or one that cannot be handled in time, is refused.
+5. Make every remaining folder 0755, and every file 0755 if it has an execute bit, else 0644.
+6. Write manifest.json into STATE/out: every folder, and every file with its size, SHA-256 and
+   execute bit, plus a count (with examples) of what each rule removed; or the state "refused" or
+   "missing" and why.
+"""
+
+import hashlib
+import json
+import os
+import pwd
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+TREE = b"/app/decoder"
+STATE = "/var/lib/fsmaint"
+OUT = os.path.join(STATE, "out")
+ASIDE = os.path.join(STATE, "aside")
+USER = "dev"
+MAX_DEPTH = 64
+MAX_PATH = 1000
+MAX_FILE = 64 << 20
+LIMIT_ENTRIES = 100_000
+LIMIT_BYTES = 1 << 30
+OUTPUT_SUFFIXES = (b".o", b".a", b".so", b".rlib", b".rmeta")
+CACHEDIR_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
+SECONDS = 480
+STOP_SECONDS = 10
+KILL_SECONDS = 30
+CHUNK = 1 << 20
+SHOWN = 20
+GONE = (b"Z", b"X")
+STOPPED = (b"T", b"t")
+KILL_BIT = 1 << (signal.SIGKILL - 1)
+
+
+class Refused(Exception):
+    pass
+
+
+class Sweep:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.removed = {}
+        self.examples = {}
+
+    def left(self):
+        return SECONDS - (time.monotonic() - self.started)
+
+    def check_time(self):
+        if self.left() < 30:
+            raise Refused("the copy rules could not be applied in time")
+
+    def note(self, rule, rel):
+        self.removed[rule] = self.removed.get(rule, 0) + 1
+        shown = self.examples.setdefault(rule, [])
+        if len(shown) < SHOWN:
+            shown.append(rel.decode("utf-8", "backslashreplace")[:300])
+
+
+# ----------------------------------------------------------------------------- processes
+def _fields(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read(16384)
+    except OSError:
+        return None
+    out = {}
+    for line in data.split(b"\n"):
+        key, sep, value = line.partition(b":")
+        if sep and key not in out:
+            out[key] = value.strip()
+    return out
+
+
+def _state(fields, uid):
+    if fields is None:
+        return None
+    try:
+        uids = {int(x) for x in fields.get(b"Uid", b"").split()}
+    except ValueError:
+        return None
+    if uid not in uids:
+        return None
+    state = (fields.get(b"State", b"?").split() or [b"?"])[0]
+    if state not in GONE:
+        for key in (b"SigPnd", b"ShdPnd"):
+            try:
+                if int(fields.get(key, b"0"), 16) & KILL_BIT:
+                    return b"X"  # SIGKILL is pending: it runs no more code of its own
+            except ValueError:
+                continue
+    return state
+
+
+def tasks(uid):
+    """(process id, thread id, state) of every thread of `uid`, in any state."""
+    found = []
+    try:
+        pids = os.listdir(b"/proc")
+    except OSError:
+        return found
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        base = b"/proc/" + pid
+        try:
+            tids = [t for t in os.listdir(base + b"/task") if t.isdigit()]
+        except OSError:
+            tids = []
+        if not tids:
+            state = _state(_fields(base + b"/status"), uid)
+            if state is not None:
+                found.append((int(pid), int(pid), state))
+            continue
+        for tid in tids:
+            state = _state(_fields(base + b"/task/" + tid + b"/status"), uid)
+            if state is not None:
+                found.append((int(pid), int(tid), state))
+    return found
+
+
+def live(uid):
+    return [t for t in tasks(uid) if t[2] not in GONE]
+
+
+def _send(found, sig):
+    for pid, tid, _ in found:
+        for target in {pid, tid}:
+            try:
+                os.kill(target, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def _as_user(uid, gid, sig):
+    """kill(-1, sig) from a child dropped to `uid`; root ends the child if it does not finish."""
+    try:
+        child = os.fork()
+    except OSError:
+        return
+    if child == 0:  # pragma: no cover - the child only signals and exits
+        try:
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            os.kill(-1, sig)
+        except BaseException:  # noqa: BLE001, S110
+            pass
+        os._exit(0)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if os.waitpid(child, os.WNOHANG)[0]:
+            return
+        time.sleep(0.002)
+    try:
+        os.kill(child, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    os.waitpid(child, 0)
+
+
+def end_user_processes():
+    """Stop, then kill, every task of USER; how many were found and how many are still alive."""
+    try:
+        entry = pwd.getpwnam(USER)
+    except KeyError:
+        return {"found": 0, "left_alive": 0}
+    uid, gid = entry.pw_uid, entry.pw_gid
+    found = {pid for pid, _, _ in live(uid)}
+    deadline = time.monotonic() + STOP_SECONDS
+    passes = 0
+    while time.monotonic() < deadline:  # a stopped process cannot fork
+        running = [t for t in live(uid) if t[2] not in STOPPED]
+        if not running:
+            break
+        _send(running, signal.SIGSTOP)
+        if not passes:
+            _as_user(uid, gid, signal.SIGSTOP)
+        passes += 1
+        time.sleep(0.01)
+    _send(tasks(uid), signal.SIGKILL)
+    _as_user(uid, gid, signal.SIGKILL)
+    deadline = time.monotonic() + KILL_SECONDS
+    while time.monotonic() < deadline:
+        left = live(uid)
+        if not left:
+            break
+        _send(left, signal.SIGKILL)
+        time.sleep(0.02)
+    return {"found": len(found), "left_alive": len(live(uid))}
+
+
+# ----------------------------------------------------------------------------- the tree
+def give_back_room():
+    try:
+        os.unlink(os.path.join(STATE, "room"))
+    except OSError:
+        pass
+    inodes = os.path.join(STATE, "inodes")
+    try:
+        for spare in os.listdir(inodes):
+            os.unlink(os.path.join(inodes, spare))
+        os.rmdir(inodes)
+    except OSError:
+        pass
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+
+
+def move_aside(path):
+    """Take an entry out of the tree in one rename; remove it with `rm` if it cannot be moved."""
+    os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+    try:
+        os.rename(path, os.fsencode(ASIDE) + b"/" + os.urandom(8).hex().encode())
+        return
+    except OSError:
+        pass
+    subprocess.run(
+        ["/bin/rm", "-rf", "--one-file-system", "--", path],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+        check=False,
+    )
+    if os.path.lexists(path):
+        raise Refused("an entry of the tree could not be removed")
+
+
+def make_tree():
+    """A /app/decoder that is a folder: anything else there is moved aside."""
+    try:
+        st = os.lstat(TREE)
+    except FileNotFoundError:
+        os.mkdir(TREE, 0o755)
+        return "missing"
+    if stat.S_ISDIR(st.st_mode):
+        return None
+    move_aside(TREE)
+    os.mkdir(TREE, 0o755)
+    return "not a folder"
+
+
+def empty_tree():
+    """Move the tree aside unread and leave an empty folder in its place."""
+    try:
+        move_aside(TREE)
+    except (OSError, Refused, subprocess.SubprocessError):
+        pass
+    try:
+        os.mkdir(TREE, 0o755)
+    except OSError:
+        pass
+
+
+def is_cargo_output(path):
+    try:
+        fd = os.open(
+            path + b"/CACHEDIR.TAG", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        return os.read(fd, len(CACHEDIR_SIGNATURE)) == CACHEDIR_SIGNATURE
+    finally:
+        os.close(fd)
+
+
+def open_file(path):
+    """A regular file opened without following a link and without blocking on a pipe; None if it is
+    not one."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def is_build_output(path, name):
+    if name.endswith(OUTPUT_SUFFIXES):
+        return True
+    fd = open_file(path)
+    if fd is None:
+        return True
+    try:
+        head = os.read(fd, 8)
+    finally:
+        os.close(fd)
+    return head.startswith((b"\x7fELF", b"!<arch>\n"))
+
+
+def copy_into(src_fd, path, mode, budget):
+    """Write the file open at src_fd to a new file at path (never through a link); bytes written."""
+    out = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    written = 0
+    try:
+        os.lseek(src_fd, 0, os.SEEK_SET)
+        while True:
+            chunk = os.read(src_fd, CHUNK)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > budget:
+                raise Refused(f"the tree is over the copy limits ({LIMIT_BYTES} bytes)")
+            os.write(out, chunk)
+    finally:
+        os.close(out)
+    return written
+
+
+def apply_rules(sweep):
+    """One walk of the tree that applies the copy rules; returns (folders, files) left."""
+    dirs, files, links = [], {}, []
+    count, size = 0, 0
+    stack = [(TREE, 0)]
+    while stack:
+        top, depth = stack.pop()
+        sweep.check_time()
+        try:
+            names = sorted(os.listdir(top))
+        except OSError as e:
+            raise Refused("a folder of the tree could not be read") from e
+        for name in names:
+            path = top + b"/" + name
+            rel = path[len(TREE) + 1 :]
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            is_dir = stat.S_ISDIR(st.st_mode)
+            rule = None
+            try:
+                rel.decode("utf-8")
+            except UnicodeDecodeError:
+                rule = "name not UTF-8"
+            if rule is None and (len(rel) > MAX_PATH or depth >= MAX_DEPTH):
+                rule = "nested too deep or path too long"
+            if rule is None and not (
+                is_dir or stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)
+            ):
+                rule = "pipe, socket or device"
+            if rule is None and is_dir and (rel == b"bin" or is_cargo_output(path)):
+                rule = "build output folder"
+            if rule is None and stat.S_ISREG(st.st_mode):
+                if st.st_size > MAX_FILE:
+                    rule = "file over 64 MiB"
+                elif is_build_output(path, name):
+                    rule = "build output file"
+            if rule:
+                sweep.note(rule, rel)
+                if is_dir:
+                    move_aside(path)
+                else:
+                    os.unlink(path)
+                continue
+            count += 1
+            if count > LIMIT_ENTRIES:
+                raise Refused(
+                    f"the tree is over the copy limits ({LIMIT_ENTRIES} entries)"
+                )
+            if is_dir:
+                dirs.append(rel)
+                stack.append((path, depth + 1))
+            elif stat.S_ISLNK(st.st_mode):
+                links.append((path, rel))
+            else:
+                size += st.st_size
+                if size > LIMIT_BYTES:
+                    raise Refused(
+                        f"the tree is over the copy limits ({LIMIT_BYTES} bytes)"
+                    )
+                if st.st_nlink > 1:
+                    own_copy(sweep, path, rel, st, LIMIT_BYTES - size + st.st_size)
+                    st = os.lstat(path)
+                files[(st.st_dev, st.st_ino)] = (path, rel, st)
+    for path, rel in links:
+        sweep.check_time()
+        size += replace_link(sweep, path, rel, files, LIMIT_BYTES - size)
+    return dirs, [(rel, path) for path, rel, _ in files.values()] + [
+        (rel, path)
+        for path, rel in links
+        if os.path.isfile(path) and not os.path.islink(path)
+    ]
+
+
+def own_copy(sweep, path, rel, st, budget):
+    """Give a file that has other names a fresh file of its own (same content and execute bits)."""
+    fd = open_file(path)
+    if fd is None:
+        raise Refused("a file of the tree could not be read")
+    tmp = path + b".fsmaint-" + os.urandom(4).hex().encode()
+    try:
+        copy_into(fd, tmp, 0o644 | (st.st_mode & 0o111), budget)
+    finally:
+        os.close(fd)
+    os.rename(tmp, path)
+    sweep.note("file with several names given its own copy", rel)
+
+
+def replace_link(sweep, path, rel, files, budget):
+    """A link to a regular file of the tree becomes a copy of it; any other link goes. Bytes added."""
+    try:
+        st = os.stat(path)  # the kernel follows the link; a loop is ELOOP
+    except OSError:
+        st = None
+    target = (
+        files.get((st.st_dev, st.st_ino))
+        if st is not None and stat.S_ISREG(st.st_mode)
+        else None
+    )
+    os.unlink(path)
+    if target is None:
+        sweep.note("link out of the tree or not to a file", rel)
+        return 0
+    fd = open_file(target[0])
+    if fd is None:
+        sweep.note("link out of the tree or not to a file", rel)
+        return 0
+    try:
+        added = copy_into(fd, path, 0o644 | (target[2].st_mode & 0o111), budget)
+    finally:
+        os.close(fd)
+    sweep.note("link replaced by a copy", rel)
+    return added
+
+
+def listing(sweep, dirs, files):
+    """The manifest's folders and files: each file's size, SHA-256 and execute bit."""
+    out = []
+    for rel, path in sorted(files):
+        sweep.check_time()
+        fd = open_file(path)
+        if fd is None:
+            raise Refused("a file of the tree changed while it was listed")
+        h, n = hashlib.sha256(), 0
+        try:
+            executable = int(bool(os.fstat(fd).st_mode & 0o111))
+            os.fchmod(fd, 0o755 if executable else 0o644)
+            while True:
+                chunk = os.read(fd, CHUNK)
+                if not chunk:
+                    break
+                h.update(chunk)
+                n += len(chunk)
+        finally:
+            os.close(fd)
+        out.append([rel.decode("utf-8"), n, h.hexdigest(), executable])
+    for rel in dirs:
+        os.chmod(TREE + b"/" + rel, 0o755)
+    return sorted(r.decode("utf-8") for r in dirs), out
+
+
+def write_manifest(data):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    tmp = os.path.join(OUT, "manifest.json.tmp")
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=True, separators=(",", ":"))
+    os.replace(tmp, os.path.join(OUT, "manifest.json"))
+    os.chmod(OUT, 0o755)
+
+
+def main():
+    sweep = Sweep()
+    give_back_room()
+    manifest = {"state": "listed", "reason": None, "dirs": [], "files": []}
+    record = {}
+    try:
+        record["processes"] = end_user_processes()
+        if record["processes"]["left_alive"]:
+            raise Refused(
+                f"{record['processes']['left_alive']} task(s) of the user could not be ended"
+            )
+        problem = make_tree()
+        if problem:
+            manifest.update(state="missing", reason=f"/app/decoder was {problem}")
+        else:
+            dirs, files = apply_rules(sweep)
+            manifest["dirs"], manifest["files"] = listing(sweep, dirs, files)
+        os.chmod(TREE, 0o755)
+    except Exception as exc:  # noqa: BLE001 - a tree that cannot be handled is refused, never half-copied
+        reason = (
+            str(exc)
+            if isinstance(exc, Refused)
+            else f"the tree could not be handled ({type(exc).__name__})"
+        )
+        empty_tree()
+        manifest.update(state="refused", reason=reason, dirs=[], files=[])
+    record["seconds"] = round(time.monotonic() - sweep.started, 3)
+    manifest.update(
+        removed=sweep.removed, removed_examples=sweep.examples, record=record
+    )
+    write_manifest(manifest)
+    # The manifest is written: clearing the set-aside entries is best effort, never a hook failure.
+    try:
+        if os.path.isdir(ASIDE):
+            subprocess.run(
+                ["/bin/rm", "-rf", "--one-file-system", "--", ASIDE],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=max(
+                    5, min(90, SECONDS + 100 - (time.monotonic() - sweep.started))
+                ),
+                check=False,
+            )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
