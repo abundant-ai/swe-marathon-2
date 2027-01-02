@@ -6577,3 +6577,233 @@ def test_assess_audit_blockers_prior_warning_id_collision_uses_identity(
         c["finding_id"]: c["was_prior_warning"] for c in seen_prompts[-1]["candidates"]
     }
     assert cands2 == {"AUD-01": True}
+
+
+def test_retested_audit_downgrade_preserves_retest_and_reconciles_cache(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Downgrading a retested prior audit finding must preserve its retest text,
+    reconcile onto the prior AUD-ID (no stuck must_fix or duplicate AUD-02), and keep cache valid.
+    """
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.agents import apply_audit_assessment, apply_coverage_assessment
+    from cua_verifier.qa.models import (
+        AuditAssessment,
+        AuditAssessmentItem,
+        AuditOutput,
+        AuditResult,
+        CoverageAssessment,
+        CoverageAssessmentItem,
+        CoverageOutput,
+        Finding,
+        ProbeRecord,
+        WorkflowItem,
+    )
+
+    prior_aud1 = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Verifier checks exact formatting",
+        evidence="probe [probe #1]",
+        fix="allow equivalent formatting",
+        repro_probes=[1],
+    )
+    retested_aud1 = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Verifier enforces strict whitespace formatting",
+        evidence="rechecked [probe #1]",
+        fix="allow equivalent whitespace",
+        retest="Re-ran probe #1; reproduces only on extra whitespace",
+        repro_probes=[1],
+    )
+
+    # 1. Unit check: apply_audit_assessment preserves existing retest text and reconciles to AUD-01.
+    assessed = apply_audit_assessment(
+        AuditOutput(findings=[retested_aud1], summary="retest"),
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(
+                    finding_id="AUD-01",
+                    verdict="downgrade",
+                    reason="non-material formatting edge case",
+                )
+            ]
+        ),
+        prior_finding_ids={"AUD-01"},
+        prior_findings=[prior_aud1],
+    )
+    assert len(assessed.findings) == 1
+    downgraded = assessed.findings[0]
+    assert downgraded.severity == "warning"
+    assert downgraded.retest is not None
+    assert downgraded.retest.startswith(
+        "Re-ran probe #1; reproduces only on extra whitespace"
+    )
+    assert "Assessor downgraded to warning:" in downgraded.retest
+
+    prior_fps = {
+        rev_mod.audit_id_key(prior_aud1.id): rev_mod.audit_finding_fingerprint(
+            prior_aud1
+        )
+    }
+    reconciled = rev_mod._reconcile_audit_findings(
+        assessed.findings, [prior_aud1], prior_fingerprints=prior_fps
+    )
+    merged = rev_mod._merge_findings([prior_aud1], reconciled)
+    assert [f.id for f in merged] == ["AUD-01"]
+    assert merged[0].severity == "warning"
+
+    # 2. Coverage assessor downgrade also preserves existing retest text on prior findings.
+    prior_cov = Finding(
+        id="coverage/COV-01",
+        stage="review",
+        severity="must_fix",
+        area="coverage",
+        title="Missing secondary shortcut check",
+        evidence="review",
+        fix="add check",
+    )
+    retested_cov = prior_cov.model_copy(
+        update={"retest": "Rechecked after patch; shortcut still untested"}
+    )
+    cov_assessed = apply_coverage_assessment(
+        CoverageOutput(
+            workflows=[
+                WorkflowItem(
+                    area="ui",
+                    workflow="Secondary shortcut",
+                    priority="core",
+                    status="missing",
+                    finding_id="coverage/COV-01",
+                    evidence="not covered",
+                )
+            ],
+            findings=[retested_cov],
+            summary="cov",
+        ),
+        CoverageAssessment(
+            items=[
+                CoverageAssessmentItem(
+                    area="ui",
+                    workflow="Secondary shortcut",
+                    verdict="secondary",
+                    evidence="optional convenience feature",
+                )
+            ]
+        ),
+        prior_finding_ids={"coverage/COV-01"},
+        prior_findings=[prior_cov],
+    )
+    assert cov_assessed.findings[0].severity == "warning"
+    assert cov_assessed.findings[0].retest is not None
+    assert cov_assessed.findings[0].retest.startswith(
+        "Rechecked after patch; shortcut still untested"
+    )
+    assert "Assessor downgraded to secondary:" in cov_assessed.findings[0].retest
+
+    # 3. End-to-end run_qa: retest downgrade passes audit without duplicate AUD-02 and hits cache.
+    task = _make_cli_task(tmp_path, "retest-downgrade-task")
+    rep_dir = tmp_path / "retest-downgrade-rep"
+    rep_dir.mkdir(parents=True)
+    seed_report = {
+        "task": task.name,
+        "findings": [prior_aud1.model_dump()],
+    }
+    (rep_dir / "report.json").write_text(json.dumps(seed_report), encoding="utf-8")
+
+    audit_calls = 0
+
+    async def fake_audit(
+        _m: Any, _t: Path, _d: Path, _ctx: dict[str, Any], _s: int, **_kw: Any
+    ) -> AuditResult:
+        nonlocal audit_calls
+        audit_calls += 1
+        return AuditResult(
+            output=AuditOutput(findings=[retested_aud1], summary="retest"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="sha1", rc=0)],
+        )
+
+    async def fake_assess(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        out: AuditOutput,
+        _s: int,
+        *,
+        prior_finding_ids: Any = frozenset(),
+        prior_findings: Any = (),
+        **_kw: Any,
+    ) -> AuditOutput:
+        return apply_audit_assessment(
+            out,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id="AUD-01",
+                        verdict="downgrade",
+                        reason="non-material formatting edge case",
+                    )
+                ]
+            ),
+            prior_finding_ids=prior_finding_ids,
+            prior_findings=prior_findings,
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", fake_assess)
+
+    rep1 = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+        )
+    )
+    assert rep1["audit_status"] == "PASS"
+    assert audit_calls == 1
+    assert [(f["id"], f["severity"]) for f in rep1["findings"]] == [
+        ("AUD-01", "warning")
+    ]
+
+    # Even if prior report still held must_fix AUD-01, cached audit.json validates cleanly.
+    rep2 = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+        )
+    )
+    assert rep2["audit_status"] == "PASS"
+    assert audit_calls == 1
+    assert [(f["id"], f["severity"]) for f in rep2["findings"]] == [
+        ("AUD-01", "warning")
+    ]
+
+    # After writing the updated warning report, rerunning also hits cache cleanly.
+    rev_mod.write_report(rep_dir, rep1)
+    rep3 = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+        )
+    )
+    assert rep3["audit_status"] == "PASS"
+    assert audit_calls == 1
+    assert [(f["id"], f["severity"]) for f in rep3["findings"]] == [
+        ("AUD-01", "warning")
+    ]
