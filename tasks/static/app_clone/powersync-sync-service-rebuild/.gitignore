@@ -1,0 +1,11 @@
+# Private material for this task. None of it is committed: the cases come from private seeds
+# outside this repository, the expected results from merged recording passes
+# (scripts/merge_passes.py), and both are staged into tests/private/ before packaging; their
+# hashes are committed in tests/private.sha256. The reference solution's release key is kept
+# with the private cases and staged into solution/ before packaging; only its hash is committed
+# (environment/lab/release-key.sha256). experiment/ holds local runs and bundles.
+tests/private/
+solution/reference-key
+experiment/
+**/__pycache__/
+.ruff_cache/

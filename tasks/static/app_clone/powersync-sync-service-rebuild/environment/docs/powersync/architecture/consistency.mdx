@@ -1,0 +1,41 @@
+---
+title: "Consistency"
+description: "How PowerSync uses checkpoints and causal+ consistency to keep client data consistent with the backend."
+---
+
+## PowerSync: Designed for Causal+ Consistency
+
+PowerSync is designed to have [causal+ consistency](https://jepsen.io/consistency/models/causal), while providing enough flexibility for applications to perform their own data validations and conflict handling. PowerSync's consistency properties have been [tested and verified](https://github.com/nurturenature/jepsen-powersync#readme).
+
+## How It Works: Checkpoints
+
+A checkpoint is a single point-in-time on the server (similar to an [LSN in Postgres](https://www.postgresql.org/docs/current/datatype-pg-lsn.html)) with a consistent state: only fully committed transactions are part of the state.
+
+The client only updates its local state when it has all the data matching a checkpoint, and then it updates the state to exactly match that of the checkpoint. There is no intermediate state while downloading large sets of changes such as large server-side transactions. Different tables and [buckets](/architecture/powersync-service#bucket-system) are all included in the same consistent checkpoint, to ensure that the state is consistent over all data in the client.
+
+[Checkpoint Requests](/client-sdks/checkpoint-requests) (currently in an alpha release) let you wait until the local database has applied a new point-in-time checkpoint after the initial sync.
+
+## Client-Side Mutations
+
+Client-side mutations are applied on top of the last checkpoint received from the <Tooltip tip="PowerSync Service">server</Tooltip>, as well as being persisted into an [upload queue](/architecture/client-architecture#writing-data-via-sqlite-database-and-upload-queue).
+
+While mutations are present in the upload queue, the client does not advance to a new checkpoint. This means the client never has to resolve conflicts locally.
+
+Only once all the client-side mutations have been acknowledged by the server, and the data for that new checkpoint is downloaded by the client, does the client advance to the next checkpoint. This ensures that the operations are always ordered correctly on the client.
+
+<Note>
+  There is one nuanced case here, which is buckets with [Priority 0](/sync/streams/prioritized-sync#special-case-priority-0) if you are using [Prioritized Syncing](/sync/streams/prioritized-sync).
+</Note>
+
+## Validation and Conflict Handling
+
+Your backend decides how each uploaded mutation is applied, so it also decides what happens when one fails, for example because it violates a constraint or an access rule. Because the client doesn't advance to a new checkpoint while mutations are queued, a mutation that stays in the upload queue also holds back newer synced data. [What Happens When a Write Fails](/handling-writes/write-path/concepts#what-happens-when-a-write-fails) explains how to handle each kind of failure.
+
+See also:
+
+- [Handling Update Conflicts](/handling-writes/handling-update-conflicts)
+- [Custom Conflict Resolution](/handling-writes/custom-conflict-resolution)
+
+## Questions?
+
+If you have any questions about consistency, please [join our Discord](https://discord.gg/powersync) to discuss.

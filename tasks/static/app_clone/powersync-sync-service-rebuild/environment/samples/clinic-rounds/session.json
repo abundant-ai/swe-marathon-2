@@ -1,0 +1,42 @@
+{
+ "identities": {
+  "lee": {
+   "sub": "dr-lee",
+   "claims": {}
+  }
+ },
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "tablet",
+   "identity": "lee",
+   "client_id": "tablet-7",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "INSERT INTO observations VALUES ('o3', 'pt1', 'w3', 79, 36.9, '2026-11-20 10:00:00+00')",
+    "UPDATE patients SET bed = 6 WHERE id = 'pt1'"
+   ]
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE patients SET ward_id = 'w9' WHERE id = 'pt2'"
+   ]
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}

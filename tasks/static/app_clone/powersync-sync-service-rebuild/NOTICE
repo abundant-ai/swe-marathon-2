@@ -1,0 +1,16 @@
+This task builds on the following works.
+
+PowerSync Service 1.29.1 (journeyapps/powersync-service:1.29.1, image digest
+sha256:edb36b192fc773805bd1314630e0d2d129a037e13dc22c004c641603e68f8354; source
+https://github.com/powersync-ja/powersync-service at tag v1.29.1, commit
+b12e7776fd842c58cc774f3af97eb05ffbdb47c5). Licensed under the Apache License,
+Version 2.0. Run unmodified by the image build that records expected results, and with
+three appended comment lines by the work machine's lab.
+
+PowerSync documentation (https://github.com/powersync-ja/powersync-docs at commit
+9a0a1c07c0e62e51be3f2dadbbe850e9a9958014): the 22 pages in environment/docs/powersync/,
+unmodified. Licensed under the Apache License, Version 2.0 (environment/docs/powersync/LICENSE).
+
+PowerSync client SDK (@powersync/node 1.3.1, @powersync/common 2.5.0,
+@powersync/shared-internals 1.6.0; Apache-2.0) and better-sqlite3 13.2.0 (MIT), installed
+unmodified from the npm registry in /opt/client.

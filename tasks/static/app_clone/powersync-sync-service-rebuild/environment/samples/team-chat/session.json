@@ -1,0 +1,40 @@
+{
+ "identities": {
+  "ana": {
+   "sub": "ana",
+   "claims": {}
+  }
+ },
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "phone",
+   "identity": "ana",
+   "client_id": "ana-phone",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": [
+     {
+      "stream": "channel_messages",
+      "parameters": {
+       "channel": "6f1c1d0e-2b7a-4c55-9d1e-0a1b2c3d4e5f"
+      },
+      "override_priority": 1
+     }
+    ]
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "INSERT INTO messages VALUES ('aaaaaaaa-0000-4000-8000-000000000002', '6f1c1d0e-2b7a-4c55-9d1e-0a1b2c3d4e5f', 'ana', 'Copy that 👍', '2026-11-20 06:57:00.987654+00')"
+   ]
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}

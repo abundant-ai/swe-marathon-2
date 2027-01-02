@@ -1,0 +1,70 @@
+{
+ "identities": {
+  "sam": {
+   "sub": "sam",
+   "claims": {}
+  }
+ },
+ "checkpoints": "checkpoint-request",
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "laptop",
+   "identity": "sam",
+   "client_id": "sam-laptop",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "upload",
+   "conn": "laptop",
+   "statements": [
+    "UPDATE deals SET stage = 'negotiation' WHERE id = 'dl1'"
+   ]
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE deals SET owner = 'kim' WHERE id = 'dl2'"
+   ]
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "disconnect",
+   "conn": "laptop"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE accounts SET tier = 'platinum' WHERE id = 'a1'",
+    "UPDATE accounts SET tier = 'gold' WHERE id = 'a1'"
+   ]
+  },
+  {
+   "op": "compact"
+  },
+  {
+   "op": "connect",
+   "conn": "laptop",
+   "identity": "sam",
+   "client_id": "sam-laptop",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}

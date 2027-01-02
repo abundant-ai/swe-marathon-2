@@ -1,0 +1,19 @@
+#!/bin/sh
+# Starts the lab under its own account and waits until it answers. Safe to run more than once.
+if setpriv --reuid dev --regid dev --clear-groups --no-new-privs sh -c \
+    'ls /opt/psref/rootfs/app || ls /opt/pslab || ls /var/lib/pslab || test -r /opt/psref/fieldline-ref' \
+    >/dev/null 2>&1; then
+    echo "the lab's files are readable by dev; stopping" >&2
+    exit 1
+fi
+install -d -o psref -g psref -m 0700 /var/lib/pslab
+install -d -o psref -g psref -m 0755 /run/pslab
+answers() { [ -S /run/pslab/sock ] && timeout 20 /usr/local/bin/pslab allowance >/dev/null 2>&1; }
+if answers; then exit 0; fi
+setsid /usr/local/sbin/lab-supervisor >/dev/null 2>&1 </dev/null &
+for _ in $(seq 1 150); do
+    if answers; then exit 0; fi
+    sleep 1
+done
+echo "the lab did not start" >&2
+exit 1
