@@ -1,0 +1,22 @@
+[cua]
+max_turns = 100
+
+[[criterion]]
+id = "sheet_metal_tab_and_flat_pattern"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `part_sheet/design.sc`, switches to the `Sheet Metal` ribbon tab, and exports a flat-pattern DXF via command/UI.
+
+All of these must hold:
+(1) Switching from the `Model` ribbon tab to the `Sheet Metal` ribbon tab displays the sheet-metal tools (`Flange`, `Path`, `Hem`, `Unfold`, `Refold`, `Export DXF`, `Bend Table`) matching the reference;
+(2) Exporting the flat pattern via Command Search `S` (`sheet.export_dxf {"path": "/cua/sub/part_sheet/flat.dxf"}` on submission and `sheet.export_dxf {"path": "/cua/ref/part_sheet/flat.dxf"}` on reference) writes a valid DXF file;
+(3) Standalone `/cua/bin/inspect part_sheet/flat.dxf` confirms `DXF_VALID: ref=True sub=True` and `MATCH: SAME` (matching flat-pattern geometry and units).
+
+Steps: run `/cua/bin/run-submission part_sheet/design.sc` and `/cua/bin/run-reference part_sheet/design.sc`; wait 2s for both windows to render; click the `Model` ribbon tab on both sides and take a before screenshot; click the `Sheet Metal` ribbon tab on both sides and take an after screenshot showing all seven sheet-metal tools; click inside the left (submission) 3D viewport, press `s`, type `sheet.export_dxf {"path": "/cua/sub/part_sheet/flat.dxf"}`, and press `Return`; click inside the right (reference) 3D viewport, press `s`, type `sheet.export_dxf {"path": "/cua/ref/part_sheet/flat.dxf"}`, and press `Return`; wait 1s, then run `/cua/bin/inspect part_sheet/flat.dxf` as a standalone bash command.
+'''
+levels = [
+  "No higher level applies: Sheet Metal tab missing, part fails to load, or flat-pattern DXF export fails (`DXF_VALID: sub=False` or missing file in `/cua/bin/inspect part_sheet/flat.dxf`).",
+  "Sheet Metal UI displays AND a syntactically valid submission DXF is exported (`DXF_VALID: ref=True sub=True`), but exported flat-pattern DXF units, layers, or entities differ materially from reference (`MATCH: DIFFERENT`).",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_sheet/flat.dxf` showing `DXF_VALID: ref=True sub=True` and `MATCH: SAME`.",
+]

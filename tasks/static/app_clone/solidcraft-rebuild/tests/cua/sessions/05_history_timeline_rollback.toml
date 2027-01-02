@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "history_timeline_rollback_and_restore"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `part_fillet/design.sc` (box + boss cylinder + through-hole), uses the bottom History timeline to roll back before the hole/boss and then step forward to restore the full part.
+
+All of these must hold:
+(1) Both submission and reference open `part_fillet/design.sc` showing the box with cylindrical boss and central hole, and the bottom History timeline displaying multiple feature steps;
+(2) Each single click on the History step-back button reliably steps back one feature on the first click (without dropped clicks or retries): clicking step-back once removes only the hole (leaving a solid-topped boss), and clicking step-back a second time removes the boss (leaving only the plain box) on both sides;
+(3) Clicking step-to-end restores the complete part with boss and hole identically on both sides.
+
+Steps: run `/cua/bin/run-submission part_fillet/design.sc` and `/cua/bin/run-reference part_fillet/design.sc`; take initial screenshot; click History step-back ONCE on both sides and take screenshot (solid boss without hole); click History step-back a SECOND time on both sides and take screenshot (plain box only); click step-to-end (rightmost History button) on both sides and take restored screenshot.
+'''
+levels = [
+  "No higher level applies: History timeline is missing, rollback does not change 3D geometry, or restoring fails/crashes.",
+  "Timeline displays features, but a step-back click is dropped/ignored on the first attempt, or rollback/restore visuals lag or differ materially from reference.",
+  "All three conditions hold reliably on the first click of each step (no dropped clicks or mismatch on initial attempts) and are clearly shown in before, intermediate, rolled-back, and restored screenshots.",
+]

@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "sketch_creation_and_extrude"
+weight = 1.0
+type = "rubric"
+description = '''
+Creates a 2D sketch on XY in `part_blank/design.sc`, draws a closed profile, extrudes it into a solid body, and saves.
+
+All of these must hold:
+(1) Clicking `New Sketch` (or starting a sketch on XY) enters sketch mode with sketch tools visible on the ribbon;
+(2) Drawing a closed rectangle/circle, finishing the sketch, and running `Extrude` produces a valid shaded 3D solid body visible in the viewport and listed in the Browser;
+(3) Saving (`Ctrl+S`) and running `/cua/bin/inspect part_blank/design.sc` shows a valid `.sc` design with at least 1 solid body of positive volume (`volume_mm3 > 0`).
+
+Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; on both sides start a sketch on XY and draw a closed rectangle, then BEFORE clicking `Finish Sketch` take a screenshot showing active sketch mode (sketch ribbon tools and closed rectangle profile visible on both sides); finish the sketch, extrude into a 3D solid, click the ViewCube Home/isometric button so all three shaded dimensions are clearly visible and take the post-extrude screenshot; save BOTH windows separately (click the left submission window titlebar/viewport, press `Ctrl+s`, wait 1s and confirm its dirty indicator clears unless saving fails; then click the right reference window titlebar/viewport, press `Ctrl+s`, wait 1s and confirm its dirty indicator clears); run `/cua/bin/inspect part_blank/design.sc` as a standalone bash command (confirming `STATE: NONEMPTY_SOLID` and `volume_mm3 > 0`).
+'''
+levels = [
+  "No higher level applies: sketch mode or extrude fails or crashes, no 3D solid is created in the viewport, or saving fails so `/cua/bin/inspect part_blank/design.sc` reports `STATE: SUB_BLANK`, `STATE: UNCHANGED_BLANK`, `STATE: NO_SOLID`, or an invalid `.sc` file (even if the 3D viewport looked normal before saving).",
+  "A shaded 3D solid is created in the viewport AND saved to an inspectable solid (`STATE: NONEMPTY_SOLID`, `volume_mm3 > 0`), but the in-sketch-mode screenshot is missing or the UI workflow diverges substantially from reference; never award this level solely for a missing screenshot or when saving failed.",
+  "All three conditions hold and are supported by both in-sketch-mode and post-extrude screenshots plus `/cua/bin/inspect part_blank/design.sc` showing `STATE: NONEMPTY_SOLID` and `volume_mm3 > 0`.",
+]
