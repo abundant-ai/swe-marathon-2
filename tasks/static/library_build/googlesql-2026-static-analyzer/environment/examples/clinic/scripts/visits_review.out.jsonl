@@ -1,0 +1,11 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"specialty","type":"STRING"},{"name":"visits","type":"INT64"},{"name":"mean_minutes","type":"FLOAT64"},{"name":"max_systolic","type":"INT64"}],"value_table":false}
+{"start":"13:1","status":"ok","kind":"query","columns":[{"name":"visit_id","type":"INT64"},{"name":"age_at_visit","type":"INT64"}],"value_table":false}
+{"start":"17:1","status":"error","line":17,"column":20,"message":"No matching signature for function Lazy_resolution_function:age_on_cq9b3c"}
+{"start":"21:1","status":"error","line":24,"column":9,"message":"No matching signature for operator > for argument types: INT64, STRING"}
+{"start":"26:1","status":"error","line":27,"column":55,"message":"Duplicate alias code found"}
+{"start":"29:1","status":"ok","kind":"query","columns":[{"name":"visit_id","type":"INT64"},{"name":"previous_visit","type":"DATETIME"},{"name":"gap_days","type":"INT64"}],"value_table":false}
+{"start":"35:1","status":"error","line":37,"column":7,"message":"Analytic function not allowed in WHERE clause"}
+{"start":"39:1","status":"ok","kind":"query","columns":[{"name":"visit_id","type":"INT64"},{"name":"patient_id","type":"STRING"},{"name":"clinician_id","type":"INT64"},{"name":"room_code","type":"STRING"},{"name":"scheduled_at","type":"DATETIME"},{"name":"duration_min","type":"INT64"},{"name":"outcome","type":"STRING"}],"value_table":false}
+{"start":"41:1","status":"error","line":41,"column":18,"message":"Column vital in SELECT * EXCEPT list does not exist"}
+{"start":"43:1","status":"ok","kind":"query","columns":[{"name":"doubled","type":"INT64"},{"name":"hot","type":"FLOAT64"}],"value_table":false}
+{"start":"46:1","status":"ok","kind":"query","columns":[{"name":"visit_id","type":"INT64"},{"name":"patient_id","type":"STRING"},{"name":"outcome","type":"STRING"}],"value_table":false}

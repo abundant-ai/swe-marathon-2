@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""gsqla, reference build: runs the GoogleSQL 2026.12.1 execute_query tool on the catalog and the
+input as one session and turns its analysis into the result lines of /app/INTERFACE.md.
+
+execute_query in analyze mode prints, for each statement in order, either the resolved statement
+(a `...Stmt` node and its tree; for a CREATE, then a registration line or an ERROR) or an ERROR
+line. This program splits the input into statements itself (to know each statement's start),
+skips the catalog's results, and converts the rest: output columns and their types (the tool
+prints FLOAT64 under its internal name DOUBLE in trees), CREATE results, and errors with their
+positions moved from the combined file back into the input file.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOL = os.environ.get("GSQLA_TOOL") or os.path.join(HERE, "execute_query")
+FEATURES = (
+    "MAXIMUM,+ARRAY_REDUCE,+NULLIF_WITH_LAMBDA,+ARRAY_OF_ARRAY,+UDF_LAMBDA_ARGUMENTS"
+)
+FLAGS = [
+    "--mode=analyze",
+    "--product_mode=external",
+    f"--enabled_language_features={FEATURES}",
+    "--enabled_ast_rewrites=NONE",
+]
+
+
+# ---------------------------------------------------------------- statements and positions
+
+
+def line_starts(text):
+    """Offsets where each line begins; lines end at \\n, \\r or \\r\\n."""
+    starts = [0]
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "\r":
+            if i + 1 < n and text[i + 1] == "\n":
+                i += 1
+            starts.append(i + 1)
+        elif c == "\n":
+            starts.append(i + 1)
+        i += 1
+    return starts
+
+
+def position(text, starts, offset):
+    """1-based (line, column) of a character offset; a tab moves to the next column 8k + 1."""
+    lo, hi = 0, len(starts) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if starts[mid] <= offset:
+            lo = mid
+        else:
+            hi = mid - 1
+    col = 1
+    for ch in text[starts[lo] : offset]:
+        col = ((col - 1) // 8 + 1) * 8 + 1 if ch == "\t" else col + 1
+    return lo + 1, col
+
+
+def statement_starts(text):
+    """Character offsets of the first token of each statement (statements end at a top-level ;)."""
+    out = []
+    i = 0
+    n = len(text)
+    depth = 0
+    pending = True
+    while i < n:
+        c = text[i]
+        if c in " \t\r\n\f":
+            i += 1
+            continue
+        if c == "#" or (c == "-" and text.startswith("--", i)):
+            j = i
+            while j < n and text[j] not in "\r\n":
+                j += 1
+            i = j
+            continue
+        if c == "/" and text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if pending:
+            out.append(i)
+            pending = False
+        if c == ";" and depth == 0:
+            pending = True
+            i += 1
+            continue
+        if c in "([{":
+            depth += 1
+            i += 1
+            continue
+        if c in ")]}":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if c in "'\"`" or (c in "rRbB" and i + 1 < n and text[i + 1] in "'\"rRbB"):
+            j = i
+            while j < n and text[j] in "rRbB" and j - i < 2:
+                j += 1
+            if j < n and text[j] in "'\"`":
+                raw = "r" in text[i:j].lower()
+                q = text[j]
+                triple = text.startswith(q * 3, j) and q != "`"
+                end = q * 3 if triple else q
+                k = j + len(end)
+                while k < n:
+                    if text[k] == "\\" and not raw and q != "`":
+                        k += 2
+                        continue
+                    if text.startswith(end, k):
+                        k += len(end)
+                        break
+                    k += 1
+                i = k
+                continue
+        i += 1
+    return out
+
+
+# ---------------------------------------------------------------- the tool's output
+
+STMT = re.compile(r"^([A-Z][A-Za-z]*Stmt)(\((.*)\))?$")
+REGISTERED = {
+    "Table created",
+    "Function registered.",
+    "TVF registered.",
+    "Constant registered.",
+}
+LOC = re.compile(
+    r" \[type\.googleapis\.com/googlesql\.ErrorLocation='((?:[^'\\]|\\.)*)'\]$"
+)
+AT = re.compile(r" \[at (\d+):(\d+)\]$")
+OUTCOL = re.compile(r"^[│├└ ─]*(\S+) AS (`[^`]*`|\S+) \[(.*)\]$")
+COLDEF = re.compile(
+    r'^[│├└ ─]*ColumnDefinition\(name="([^"]*)", type=(.*), column=\S+\)$'
+)
+
+
+def unescape(s):
+    out = bytearray()
+    i = 0
+    simple = {"n": 10, "r": 13, "t": 9, '"': 34, "'": 39, "\\": 92}
+    while i < len(s):
+        if s[i] != "\\":
+            out += s[i].encode("utf-8")
+            i += 1
+        elif s[i + 1] == "x":
+            out.append(int(s[i + 2 : i + 4], 16))
+            i += 4
+        elif s[i + 1] in simple:
+            out.append(simple[s[i + 1]])
+            i += 2
+        else:
+            j = i + 1
+            while j < len(s) and j < i + 4 and s[j] in "01234567":
+                j += 1
+            out.append(int(s[i + 1 : j], 8) & 0xFF)
+            i = j
+    return bytes(out)
+
+
+def varint(b, i):
+    shift = value = 0
+    while True:
+        byte = b[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, i
+        shift += 7
+
+
+def error_location(payload):
+    b = unescape(payload)
+    i = 0
+    line = column = 1
+    while i < len(b):
+        key, i = varint(b, i)
+        field, wire = key >> 3, key & 7
+        if wire == 0:
+            v, i = varint(b, i)
+            if field == 1:
+                line = v
+            elif field == 2:
+                column = v
+        elif wire == 2:
+            n, i = varint(b, i)
+            i += n
+        elif wire == 5:
+            i += 4
+        elif wire == 1:
+            i += 8
+        else:
+            break
+    return line, column
+
+
+def read_error(lines, i):
+    block = [lines[i]]
+    i += 1
+    if AT.search(block[0]):
+        if i + 1 < len(lines) and re.fullmatch(r" *\^", lines[i + 1]):
+            i += 2
+    else:
+        while i < len(lines) and lines[i].startswith(" "):
+            block.append(lines[i])
+            i += 1
+    text = "\n".join(block)
+    line = column = None
+    m = LOC.search(text)
+    if m:
+        line, column = error_location(m.group(1))
+        text = text[: m.start()]
+    else:
+        m = AT.search(text)
+        if m:
+            line, column = int(m.group(1)), int(m.group(2))
+            text = text[: m.start()]
+    message = text[len("ERROR: ") :].partition(": ")[2]
+    return {
+        "error": True,
+        "line": line,
+        "column": column,
+        "message": message.split("\n")[0],
+    }, i
+
+
+def output_columns(tree):
+    cols, value_table, inside = [], False, False
+    for line in tree:
+        if line.startswith(("├─output_column_list=", "└─output_column_list=")):
+            inside = True
+            continue
+        if inside and line.startswith(("│ ├─", "│ └─", "  ├─", "  └─")):
+            m = OUTCOL.match(line)
+            name = m.group(2)
+            if name.startswith("`"):
+                name = name[1:-1]
+            cols.append((name, m.group(3)))
+            continue
+        inside = False
+        if line.startswith(("├─is_value_table=TRUE", "└─is_value_table=TRUE")):
+            value_table = True
+    return cols, value_table
+
+
+def fields_of(head, tree):
+    out = {}
+    if head:
+        for part in re.split(r", (?=[a-z_]+=)", head):
+            k, _, v = part.partition("=")
+            out[k] = v
+    for line in tree:
+        m = re.match(r"^[├└]─([a-z_]+)=(.*)$", line)
+        if m:
+            out.setdefault(m.group(1), m.group(2))
+    return out
+
+
+def tool_results(stdout):
+    lines = stdout.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line:
+            i += 1
+            continue
+        if line.startswith("ERROR: "):
+            r, i = read_error(lines, i)
+            out.append(r)
+            continue
+        m = STMT.match(line)
+        if not m:
+            raise ValueError(f"unexpected output: {line[:120]!r}")
+        tree = []
+        i += 1
+        while i < len(lines) and lines[i]:
+            tree.append(lines[i])
+            i += 1
+        r = {
+            "error": False,
+            "stmt": m.group(1),
+            "tree": tree,
+            "fields": fields_of(m.group(3), tree),
+        }
+        if m.group(1).startswith("Create"):
+            while i < len(lines) and not lines[i]:
+                i += 1
+            nxt = lines[i] if i < len(lines) else ""
+            if nxt in REGISTERED:
+                i += 1
+            elif nxt.startswith("ERROR: "):
+                r, i = read_error(lines, i)
+                r["registration"] = True
+        out.append(r)
+    return out
+
+
+# ---------------------------------------------------------------- results
+
+
+def external(t):
+    return re.sub(r"\bDOUBLE\b", "FLOAT64", t)
+
+
+def name_of(n):
+    return "" if n.startswith("$") else n
+
+
+def convert(r, start, start_pos, offset):
+    if r["error"]:
+        if r["line"] is None:
+            line, column = start_pos
+        else:
+            line, column = r["line"] - offset, r["column"]
+        return {
+            "start": start,
+            "status": "error",
+            "line": line,
+            "column": column,
+            "message": r["message"],
+        }
+    stmt, tree, fields = r["stmt"], r["tree"], r["fields"]
+    if stmt == "QueryStmt":
+        cols, vt = output_columns(tree)
+        return {
+            "start": start,
+            "status": "ok",
+            "kind": "query",
+            "columns": [{"name": name_of(n), "type": external(t)} for n, t in cols],
+            "value_table": vt,
+        }
+    if stmt in ("CreateTableStmt", "CreateTableAsSelectStmt"):
+        cols = []
+        for line in tree:
+            m = COLDEF.match(line)
+            if m and line.startswith(("│ ├─", "│ └─", "  ├─", "  └─")):
+                cols.append({"name": m.group(1), "type": external(m.group(2))})
+        return {"start": start, "status": "ok", "kind": "create_table", "columns": cols}
+    if stmt == "CreateFunctionStmt":
+        templated = "ANY TYPE" in fields.get("signature", "")
+        return {
+            "start": start,
+            "status": "ok",
+            "kind": "create_function",
+            "returns": None if templated else external(fields.get("return_type", "")),
+        }
+    if stmt == "CreateTableFunctionStmt":
+        sig = fields.get("signature", "")
+        if "ANY TYPE" in sig or "ANY TABLE" in sig:
+            return {
+                "start": start,
+                "status": "ok",
+                "kind": "create_table_function",
+                "columns": None,
+            }
+        cols, _ = output_columns(tree)
+        return {
+            "start": start,
+            "status": "ok",
+            "kind": "create_table_function",
+            "columns": [{"name": name_of(n), "type": external(t)} for n, t in cols],
+        }
+    return {"start": start, "status": "ok", "kind": "other"}
+
+
+def read_text(path):
+    with open(path, encoding="utf-8", newline="") as h:
+        return h.read()
+
+
+def main(argv):
+    if len(argv) != 4 or argv[1] != "--catalog":
+        print("usage: gsqla --catalog CATALOG.sql INPUT.sql", file=sys.stderr)
+        return 2
+    catalog, text = read_text(argv[2]), read_text(argv[3])
+    if catalog and not catalog.endswith(("\n", "\r")):
+        catalog += "\n"
+    offset = len(line_starts(catalog)) - 1
+    n_catalog = len(statement_starts(catalog))
+    starts = statement_starts(text)
+    ls = line_starts(text)
+    positions = [position(text, ls, s) for s in starts]
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".sql", delete=False, encoding="utf-8", newline=""
+    ) as h:
+        h.write(catalog + text)
+        combined = h.name
+    try:
+        proc = subprocess.run(
+            [TOOL, *FLAGS, f"--sql_file={combined}"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    finally:
+        os.unlink(combined)
+    results = tool_results(proc.stdout)[n_catalog:]
+    for (line, col), r in zip(positions, results):
+        start = f"{line}:{col}"
+        print(json.dumps(convert(r, start, (line, col), offset), separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

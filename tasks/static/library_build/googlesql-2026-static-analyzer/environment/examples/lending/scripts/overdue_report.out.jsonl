@@ -1,0 +1,10 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"branch_name","type":"STRING"},{"name":"overdue_loans","type":"INT64"},{"name":"days_overdue","type":"INT64"}],"value_table":false}
+{"start":"15:1","status":"ok","kind":"query","columns":[{"name":"full_name","type":"STRING"},{"name":"tier","type":"STRING"},{"name":"oldest_due","type":"DATE"}],"value_table":false}
+{"start":"26:1","status":"ok","kind":"query","columns":[{"name":"loan_id","type":"INT64"},{"name":"fee","type":"NUMERIC"}],"value_table":false}
+{"start":"33:1","status":"ok","kind":"query","columns":[{"name":"loan_id","type":"INT64"},{"name":"fee","type":"NUMERIC"}],"value_table":false}
+{"start":"38:1","status":"error","line":40,"column":7,"message":"Name membr_id not found inside l"}
+{"start":"44:1","status":"error","line":46,"column":5,"message":"SELECT list expression references column loan_id which is neither grouped nor aggregated"}
+{"start":"51:1","status":"ok","kind":"query","columns":[{"name":"channel","type":"STRING"},{"name":"still_out","type":"INT64"},{"name":"avg_renewals","type":"FLOAT64"}],"value_table":false}
+{"start":"60:1","status":"ok","kind":"query","columns":[{"name":"loan_id","type":"INT64"},{"name":"member_id","type":"INT64"},{"name":"due_on","type":"DATE"}],"value_table":false}
+{"start":"62:1","status":"error","line":62,"column":15,"message":"No matching signature for open_loans_lx3k9l"}
+{"start":"64:1","status":"ok","kind":"query","columns":[{"name":"fine_id","type":"INT64"},{"name":"bumped","type":"NUMERIC"},{"name":"reminder_day","type":"DATE"}],"value_table":false}

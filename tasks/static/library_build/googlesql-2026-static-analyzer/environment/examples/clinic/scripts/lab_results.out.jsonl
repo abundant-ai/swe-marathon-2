@@ -1,0 +1,10 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"test_code","type":"STRING"},{"name":"unit","type":"STRING"},{"name":"mean_value","type":"FLOAT64"},{"name":"sd","type":"FLOAT64"}],"value_table":false}
+{"start":"7:1","status":"ok","kind":"query","columns":[{"name":"sample_id","type":"STRING"},{"name":"value","type":"FLOAT64"}],"value_table":false}
+{"start":"11:1","status":"ok","kind":"query","columns":[{"name":"sample_id","type":"STRING"},{"name":"from_day","type":"DATE"},{"name":"to_day","type":"DATE"}],"value_table":false}
+{"start":"14:1","status":"ok","kind":"query","columns":[{"name":"sample_id","type":"STRING"},{"name":"outcome","type":"STRING"}],"value_table":false}
+{"start":"19:1","status":"error","line":22,"column":8,"message":"No matching signature for operator > for argument types: INT64, STRING"}
+{"start":"24:1","status":"ok","kind":"query","columns":[{"name":"gp_name","type":"STRING"},{"name":"patients","type":"INT64"}],"value_table":false}
+{"start":"28:1","status":"ok","kind":"query","columns":[{"name":"patient_id","type":"STRING"},{"name":"a","type":"STRING"}],"value_table":false}
+{"start":"33:1","status":"error","line":33,"column":28,"message":"Field name mobile does not exist in STRUCT<phone STRING, email STRING, consent BOOL>"}
+{"start":"35:1","status":"ok","kind":"query","columns":[{"name":"hour_of_day","type":"INT64"},{"name":"samples","type":"INT64"}],"value_table":false}
+{"start":"40:1","status":"error","line":40,"column":8,"message":"EXTRACT from DATE does not support the HOUR date part"}
