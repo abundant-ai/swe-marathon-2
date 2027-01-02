@@ -7,6 +7,7 @@ source cleanly in the fresh separate verifier container.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import tarfile
 from dataclasses import dataclass
@@ -61,6 +62,16 @@ def oracle(context: OracleContext) -> None:
 
     with tarfile.open(tarball, "r:xz") as tf:
         tf.extractall(context.app_dir, filter="data")
+
+    # Rename `lip_*` unit-test identifiers that otherwise trigger platform credential
+    # redaction (`lip_<token>` -> `[REDACTED_CREDENTIAL]`) during separate-verifier staging.
+    for rel in ("crates/engine/src/cmd/plastic.rs", "crates/engine/src/tests.rs", "xtask/src/main.rs"):
+        src_p = context.app_dir / rel
+        if src_p.is_file():
+            txt = src_p.read_text(encoding="utf-8")
+            patched = re.sub(r"\blip_(?=[a-z0-9_]{16,}\b)", "plastic_lip_", txt)
+            if patched != txt:
+                src_p.write_text(patched, encoding="utf-8")
 
     shutil.copy2(ref_key, context.app_dir / ".reference-key")
     compile_sh = context.app_dir / "compile.sh"
