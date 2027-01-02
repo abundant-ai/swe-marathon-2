@@ -781,6 +781,31 @@ async def discover_coverage(
     )
 
 
+def _merge_retest_note(
+    existing: str | None, note: str, *, is_prior: bool
+) -> str | None:
+    """Append an assessor downgrade note without overwriting an auditor's retest text.
+
+    Called by ``apply_audit_assessment`` and ``apply_coverage_assessment`` when
+    demoting a finding to ``warning``. Non-prior findings keep ``existing``
+    unchanged so ID collisions cannot be mistaken for prior retests.
+
+    Args:
+        existing: Original ``Finding.retest`` text from the auditor or reviewer.
+        note: Assessor downgrade summary to record on prior findings.
+        is_prior: Whether the finding matches a prior open finding.
+
+    Returns:
+        Updated ``retest`` text preserving any non-empty ``existing`` text before
+        ``note``, bare ``note`` when ``existing`` is empty on a prior finding, or
+        ``existing`` unchanged for non-prior findings.
+    """
+    if not is_prior:
+        return existing
+    cleaned = (existing or "").strip()
+    return f"{cleaned} [{note}]" if cleaned else note
+
+
 def apply_audit_assessment(
     output: AuditOutput,
     assessment: AuditAssessment,
@@ -845,9 +870,11 @@ def apply_audit_assessment(
                     update={
                         "id": cfid,
                         "severity": "warning",
-                        "retest": note
-                        if _matches_prior_finding(finding)
-                        else finding.retest,
+                        "retest": _merge_retest_note(
+                            finding.retest,
+                            note,
+                            is_prior=_matches_prior_finding(finding),
+                        ),
                         "evidence": f"{finding.evidence} [{note}]",
                     }
                 )
@@ -1244,7 +1271,9 @@ def apply_coverage_assessment(
                 finding.model_copy(
                     update={
                         "severity": "warning",
-                        "retest": downgrade_note if is_prior else finding.retest,
+                        "retest": _merge_retest_note(
+                            finding.retest, downgrade_note, is_prior=is_prior
+                        ),
                         "evidence": f"{finding.evidence} [{downgrade_note}]",
                     }
                 )
