@@ -63,13 +63,14 @@ def oracle(context: OracleContext) -> None:
     with tarfile.open(tarball, "r:xz") as tf:
         tf.extractall(context.app_dir, filter="data")
 
-    # Rename `lip_*` unit-test identifiers that otherwise trigger platform credential
-    # redaction (`lip_<token>` -> `[REDACTED_CREDENTIAL]`) during separate-verifier staging.
+    # Rename `lip_*` unit-test identifiers (removing the `lip_` substring entirely) so
+    # platform credential redaction (`lip_<token>` -> `[REDACTED_CREDENTIAL]`) cannot
+    # corrupt Rust syntax during separate-verifier artifact staging.
     for rel in ("crates/engine/src/cmd/plastic.rs", "crates/engine/src/tests.rs", "xtask/src/main.rs"):
         src_p = context.app_dir / rel
         if src_p.is_file():
             txt = src_p.read_text(encoding="utf-8")
-            patched = re.sub(r"\blip_(?=[a-z0-9_]{16,}\b)", "plastic_lip_", txt)
+            patched = re.sub(r"\blip_(?=[a-z0-9_]{16,}\b)", "rim_", txt)
             if patched != txt:
                 src_p.write_text(patched, encoding="utf-8")
 

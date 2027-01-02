@@ -104,6 +104,7 @@ printf "**/.git\n**/__pycache__\n" > "$pkg/tests/.dockerignore"
 
 cp "$task/solution/solve.sh" "$task/solution/oracle.py" "$task/solution/.reference-key" "$pkg/solution/"
 cp -c "$oracle_tar" "$pkg/solution/solidcraft-src.tar.xz" 2>/dev/null || cp "$oracle_tar" "$pkg/solution/solidcraft-src.tar.xz"
+find "$pkg" -name '__pycache__' -exec rm -rf {} +
 chmod 0644 "$pkg/solution/.reference-key" "$pkg/solution/oracle.py" "$pkg/solution/solidcraft-src.tar.xz"
 chmod +x "$pkg/solution/solve.sh" "$pkg/tests/test.sh" "$pkg/tests/cua/cua_stage.sh" "$pkg/tests/cua/inspect.py" "$pkg/tests/cua/make_projects.py"
 
