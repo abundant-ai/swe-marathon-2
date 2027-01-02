@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 8: Feature Labeling, Thematic Classification, New Print Layout Creation, and `.qgs` Headless Export
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution and verify interactive cartographic authoring from scratch: enabling Single Labels on `buildings`, classifying `parcels` into a Categorized thematic renderer, creating a brand-new Print Layout with Map, Title Label, and Legend items, saving as uncompressed `authored_map.qgs`, reloading, and exporting the newly created layout via headless `qgis_process`.
+"""
+max_turns = 125
+
+[[criterion]]
+id = "author_layout.1"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Opening `buildings` Layer Properties -> **Labels**, selecting `Single Labels`, setting Value to field `code` (size 9 pt), and clicking OK renders building code labels (`BLDG-001`, etc.) cleanly over the building polygons on the Map Canvas matching the reference.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "author_layout.2"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs with `buildings` labels enabled.] Opening `parcels` Layer Properties -> **Symbology**, changing the renderer from `Single Symbol` to `Categorized`, setting Value to `zone_code`, clicking **Classify**, and clicking OK renders the 16 parcels in distinct categorical fills by `zone_code` (`C1`, `M1`, `R1`, `R2`) and expands the categorized legend entries in the Layers panel matching the reference (individual random palette hues may vary while classes and distinct fills match).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "author_layout.3"
+description = """
+[Setup: Labeled `buildings` and categorized `parcels` visible in both programs.] Creating a brand-new Print Layout via `Project > New Print Layout...` (`Ctrl+P`) named `CustomReport`, placing a Map item (`Add Item > Add Map`, Position & Size `X=12, Y=24, W=205, H=168` mm), a Title Label (`Add Item > Add Label`, Position & Size `X=12, Y=6, W=273, H=14` mm, text `Custom Summary {P:title_suffix}`, 18 pt bold), and a Legend (`Add Item > Add Legend`, initial insertion rectangle `X=224, Y=24, W=61, H=118` mm, permitting QGIS's default auto-resize to contents) renders all three newly authored items cleanly on the Print Layout page matching the reference.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "author_layout.4"
+description = """
+[Setup: Newly authored `CustomReport` layout, `buildings` labels, and categorized `parcels` present in both programs.] Saving via `Project > Save As...` to uncompressed `authored_map.qgs` inside `/cua/sub` and `/cua/ref`, confirming `/cua/bin/show project authored_map.qgs` (`RESULT: MATCH`, verifying active labeling on `code`, `categorizedSymbol` on `parcels.zone_code`, and visible `CustomReport` map, legend, and title text), stopping and reopening `authored_map.qgs` cleanly in the GUI with visible `BLDG-...` building code labels and categorized parcel fills confirmed on paired canvas screenshots, and running `/cua/bin/show headless-export authored_map.qgs CustomReport custom_cli.pdf` (`RESULT: MATCH`) confirms full cartographic authoring and `.qgs` cross-surface persistence.
+"""
+type = "binary"
+weight = 0.03125

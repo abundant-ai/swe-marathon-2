@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 4: Vector/Raster Symbology, On-the-Fly CRS Reprojection, and Project Persistence
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution (capturing paired raised screenshots via `/cua/bin/raise-wide`) and verify vector symbology editing, raster pseudocolor styling, live Project CRS reprojection from `EPSG:32618` to `{P:target_crs}`, and full style/CRS save/reload persistence.
+"""
+max_turns = 115
+
+[[criterion]]
+id = "symbology_crs.1"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Opening `river_centerline` Layer Properties -> Symbology, changing the Simple Line width to `2.5` mm and color to bright red (`#e53935` / RGB 229,57,53), and clicking OK renders the river channel visibly thicker and red on the Map Canvas matching the reference.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "symbology_crs.2"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Opening `elevation_dem` Layer Properties -> Symbology, changing the Singleband Pseudocolor ramp to `Viridis` (clicking Classify -> OK) visibly re-colors the elevation DEM raster across the canvas identically to the reference while retaining the thick red river overlay.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "symbology_crs.3"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs showing `EPSG:32618` on the status bar.] Opening Project Properties -> CRS (`Project > Properties...` or clicking `EPSG:32618` on the status bar; resize the dialog with `xdotool windowsize ID 1000 760 windowmove ID 140 0` if OK extends past the bottom edge), selecting `{P:target_crs}` (`WGS 84 / Pseudo-Mercator`), and clicking OK updates the status bar CRS to `{P:target_crs}` and reprojects all five vector and raster layers (including `roads` and `parcels`) live on-the-fly with visible map features immediately preserved on the canvas.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "symbology_crs.4"
+description = """
+[Setup: After styling `river_centerline` and `elevation_dem` and reprojecting to `{P:target_crs}` in both programs.] Saving via `Project > Save As...` to `reprojected_styled.qgz`, verifying `/cua/bin/show project reprojected_styled.qgz` (`RESULT: MATCH`, which validates CRS, normalized line color/width, pseudocolor ramp, and datasources), then stopping both instances and reopening `reprojected_styled.qgz` confirms `{P:target_crs}` and both updated vector and raster styles reload cleanly in the GUI.
+"""
+type = "binary"
+weight = 0.03125

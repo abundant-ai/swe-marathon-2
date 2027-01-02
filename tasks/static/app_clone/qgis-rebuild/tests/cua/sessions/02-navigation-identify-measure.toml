@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 2: Map Navigation, Identify Features, and Metric Measurement
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution (so the status bar scale and CRS readouts remain fully visible) and verify interactive map pan/zoom navigation, `View > Zoom Full`, Identify Features attribute inspection, and metric Line and Area measurement tools.
+"""
+max_turns = 95
+
+[[criterion]]
+id = "nav_inspect.1"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs with paired raised screenshots.] Zooming in around the central river bend (using matched scroll wheel or Zoom In box identically in both) visibly magnifies buildings, roads, and river and decreases the status bar scale denominator (`1:N` becomes a larger scale); panning shifts the map identically; invoking `View > Zoom Full` (`Ctrl+Shift+F`) restores the full visible city extent centered on the canvas in both programs.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "nav_inspect.2"
+description = """
+[Setup: `flood_city.qgz` at full visible city extent in both programs after Zoom Full.] Selecting `buildings` in the Layers panel, activating the Identify Features tool (`Ctrl+Shift+I`), and clicking the center of the same visible building polygon in both canvases highlights that building and opens the Identify Results panel displaying matching feature attributes (`code`, `district`, `use_type`, `floors`, `residents`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "nav_inspect.3"
+description = """
+[Setup: `flood_city.qgz` at full visible city extent in both programs.] Activating the Measure Line tool (`Ctrl+Shift+M`) and clicking two matched points spanning roughly half the canvas width displays the Measure dialog with a positive metric total distance closely matching the reference (within 10% for minor click pixel differences).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "nav_inspect.4"
+description = """
+[Setup: `flood_city.qgz` at full visible city extent in both programs.] Activating the Measure Area tool (`Ctrl+Shift+J`) and clicking a 4-point closed rectangle on the canvas displays a positive metric area in the Measure dialog closely matching the reference (within 15% for minor click pixel differences).
+"""
+type = "binary"
+weight = 0.03125

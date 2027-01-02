@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 3: Attribute Table, Expression Selection, and Field Calculator Persistence
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution and verify Attribute Table display, Select Features by Expression (`"residents" >= {P:min_residents}`), Field Calculator attribute creation (`risk_idx`), and GeoPackage edit persistence.
+"""
+max_turns = 105
+
+[[criterion]]
+id = "attributes.1"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Selecting `buildings` in the Layers panel and opening its Attribute Table (`F6` or `Layer > Open Attribute Table`) displays all 36 building rows and columns (`bldg_id`, `code`, `district`, `use_type`, `floors`, `residents`, `value_kusd`) matching the reference, with window title confirming 36 total features via `/cua/bin/show titles`.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "attributes.2"
+description = """
+[Setup: `buildings` Attribute Table open in both programs.] Clicking the Attribute Table toolbar's **Select Features Using an Expression** button (or raising and focusing the main window before pressing `Ctrl+F3`), entering `"residents" >= {P:min_residents}`, and clicking Select Features selects the exact same non-zero proper subset of matching features (confirmed in the Attribute Table window title via `/cua/bin/show titles`) and highlights those same building polygons on the Map Canvas matching the reference highlight appearance.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "attributes.3"
+description = """
+[Setup: `buildings` Attribute Table open in both programs; clear selection first (`Ctrl+Shift+A` on the main window or Deselect All button).] Opening the Field Calculator (`Ctrl+I`), creating a new decimal/real field named `risk_idx` with expression `"residents" * "floors" / 10.0`, clicking OK, and saving layer edits (Toggle Editing off -> Save) populates `risk_idx` across all 36 rows in the Attribute Table identically to the reference.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "attributes.4"
+description = """
+[Setup: After saving the `risk_idx` edits to `buildings.gpkg` in both programs.] Inspecting the persisted GeoPackage via `/cua/bin/show gpkg buildings.gpkg buildings` confirms both files contain 36 valid polygons, matching CRS, the new `risk_idx` column, and matching `risk_idx` numeric values (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125

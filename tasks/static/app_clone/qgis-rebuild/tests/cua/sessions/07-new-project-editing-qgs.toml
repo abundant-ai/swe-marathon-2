@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 7: Empty Startup, Interactive Geometry Editing & Rollback, Format Exports, and Uncompressed `.qgs` Round-Trip
+
+Launch both programs WITHOUT any project file (`/cua/bin/run-submission-wide` and `/cua/bin/run-reference-wide` with no arguments) to verify empty-project startup, build a workspace from scratch by loading vector and raster sources, digitize and commit a new polygon feature, verify edit discard/rollback, export GeoJSON and Shapefile outputs from the GUI, save an uncompressed `.qgs` project, reopen it, and query the edited layer by name through headless `qgis_process`.
+"""
+max_turns = 125
+
+[[criterion]]
+id = "new_edit.1"
+description = """
+[Setup: Launch both programs at 1280x800 with NO project argument.] Both open cleanly on a blank `Untitled Project` (confirmed via `/cua/bin/show titles`). Importing `elevation_dem.tif` (`Layer > Add Layer > Add Raster Layer...`) and `buildings.gpkg` (`Layer > Add Layer > Add Vector Layer...`) renders both layers on the canvas with `EPSG:32618` adopted cleanly matching the reference.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "new_edit.2"
+description = """
+[Setup: `buildings` and `elevation_dem` loaded in the new workspace in both programs.] Selecting `buildings`, enabling Toggle Editing (`Layer > Toggle Editing`), activating `Edit > Add Polygon Feature`, digitizing a rectangular polygon (4 corners, approx. 250-400 m wide by 180-280 m tall) inside the same visible open eastern gap between building columns on both programs (right-click to finish) with attributes `bldg_id=99`, `code='NEW-099'`, `district='Central'`, `use_type='school'`, `floors=4`, `residents=80`, `value_kusd=500`, and saving layer edits persists the 37th valid rectangular polygon at matching map location and scale in both UI and `/cua/bin/show gpkg-edit buildings.gpkg buildings NEW-099` (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "new_edit.3"
+description = """
+[Setup: `buildings` has 37 committed features in both programs.] Re-enabling Toggle Editing on `buildings`, selecting the newly added `NEW-099` row in the Attribute Table (`F6`) and clicking Delete Selected Features (confirming the table drops to 36 features), then turning Toggle Editing OFF and choosing **Discard** rolls back the deletion so the rectangle reappears on the canvas, closing and reopening (or refreshing) the Attribute Table (`F6`) confirms all 37 features including `NEW-099` (also checked via `/cua/bin/show titles`), and `/cua/bin/show gpkg-edit buildings.gpkg buildings NEW-099` returns `RESULT: MATCH`.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "new_edit.4"
+description = """
+[Setup: `buildings` (37 features) and `elevation_dem` open in the newly created workspace in both programs.] Exporting `buildings` via `Export > Save Features As...` to GeoJSON (`edited_buildings.geojson`) and ESRI Shapefile (`edited_buildings.shp`) inside `/cua/sub` and `/cua/ref` (unchecking Add saved file to map) produces valid 37-feature outputs verified by `/cua/bin/show gpkg-edit edited_buildings.geojson NEW-099` and `/cua/bin/show gpkg-edit edited_buildings.shp NEW-099` (`RESULT: MATCH`). Saving the workspace as uncompressed XML via `Project > Save As...` to `new_workspace.qgs`, verifying `/cua/bin/show project new_workspace.qgs` (`RESULT: MATCH`), restarting both apps on `new_workspace.qgs`, and running `/cua/bin/show headless-query new_workspace.qgs buildings NEW-099` (`RESULT: MATCH`) confirms full `.qgs` and cross-surface persistence.
+"""
+type = "binary"
+weight = 0.03125

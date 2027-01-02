@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 5: GUI Raster Calculator, Reprojected Vector Export, Layer Addition, and Project Reload Round-Trip
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution and execute a built-in C++ flood-exposure analysis workflow in the Qt GUI: compute a flood-depth GeoTIFF via `Raster > Raster Calculator...`, export reprojected buildings to GeoPackage via `Export > Save Features As...`, add the `sensors.gpkg` vector layer via `Layer > Add Layer`, save to `flood_analysis_saved.qgz`, and verify strict disk persistence and full GUI reload round-trip.
+"""
+max_turns = 120
+
+[[criterion]]
+id = "processing_gui.1"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Opening `Raster > Raster Calculator...`, entering expression `("elevation_dem@1" < {P:flood_level_m}) * ({P:flood_level_m} - "elevation_dem@1")`, setting Output layer to `flood_depth.tif` inside `/cua/sub` and `/cua/ref` (with Add result to project checked), and clicking OK computes and adds the `flood_depth` raster layer to the canvas and writes matching GeoTIFF pixels, CRS, geotransform, and exact NoData mask confirmed by `/cua/bin/show raster flood_depth.tif` (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "processing_gui.2"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Right-clicking `buildings` in the Layers panel -> `Export > Save Features As...`, choosing Format = GeoPackage, File name = `buildings_3857.gpkg` inside `/cua/sub` and `/cua/ref`, CRS = `{P:target_crs}` (`EPSG:3857`), with Add saved file to map checked, and clicking OK adds the reprojected layer (with on-the-fly alignment over the city) and writes 36 valid polygons in `{P:target_crs}` confirmed by `/cua/bin/show gpkg buildings_3857.gpkg` (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "processing_gui.3"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Adding `sensors.gpkg` via `Layer > Add Layer > Add Vector Layer...` loads all 12 gauge sensor points and lists `sensors` in the Layers panel. Temporarily uncheck `flood_depth` on both sides so the `sensors` points and `buildings_3857` polygons are clearly visible on the canvas (newly assigned default symbol colors may differ), verify the 12 sensor rows in `sensors` Attribute Table (`Features Total: 12` via `/cua/bin/show titles`), then re-check `flood_depth` before saving.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "processing_gui.4"
+description = """
+[Setup: After adding `flood_depth`, `buildings_3857`, and `sensors` layers in both programs with `flood_depth` checked.] Saving via `Project > Save As...` to `flood_analysis_saved.qgz`, confirming `/cua/bin/show project flood_analysis_saved.qgz` (`RESULT: MATCH`, verifying `EPSG:32618`, all 8 layers, normalized relative datasources, and per-layer CRSs), stopping both applications, relaunching both on `flood_analysis_saved.qgz`, and toggling `flood_depth` off confirms all newly added raster and vector layers reload cleanly with valid geometry and rendering.
+"""
+type = "binary"
+weight = 0.03125
