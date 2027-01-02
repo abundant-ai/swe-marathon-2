@@ -1,0 +1,8 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 79, "column": 4, "message": "unused function helper"}
+{"severity": "error", "file": "src/lib.nr", "line": 79, "column": 4, "message": "Duplicate definitions of function with name helper found"}
+{"severity": "error", "file": "src/lib.nr", "line": 25, "column": 17, "message": "Method `double` from trait `Sized2` is not implemented"}
+{"severity": "error", "file": "src/lib.nr", "line": 35, "column": 6, "message": "Impl for type `Tag` overlaps with existing impl"}
+{"severity": "error", "file": "src/lib.nr", "line": 48, "column": 5, "message": "Multiple trait impls match the object type `Tag`"}
+{"severity": "error", "file": "src/lib.nr", "line": 72, "column": 5, "message": "Multiple applicable items in scope"}
+{"severity": "error", "file": "src/lib.nr", "line": 76, "column": 10, "message": "no associated item named `default` found for `Tag`"}
+{"severity": "error", "file": "src/lib.nr", "line": 6, "column": 20, "message": "The trait bound `Tag: Named` is not satisfied"}

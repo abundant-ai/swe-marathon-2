@@ -1,0 +1,7 @@
+{"severity": "warning", "file": "src/main.nr", "line": 4, "column": 9, "message": "unused variable ten"}
+{"severity": "error", "file": "src/main.nr", "line": 7, "column": 21, "message": "Could not resolve 'Animal' in path"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 9, "message": "Could not resolve 'Animal' in path"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 15, "message": "cannot find `hands` in this scope"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 23, "message": "cannot find `feet` in this scope"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 30, "message": "cannot find `eyes` in this scope"}
+{"severity": "error", "file": "src/main.nr", "line": 8, "column": 19, "message": "Could not resolve 'Animal' in path"}

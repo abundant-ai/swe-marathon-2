@@ -1,0 +1,8 @@
+error: N is private and not visible from the current module
+  ┌─ src/main.nr:4:26
+  │
+4 │     assert(my_submodule::N != N);
+  │                          - N is private
+  │
+
+Aborting due to 1 previous error

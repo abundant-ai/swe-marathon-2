@@ -1,0 +1,29 @@
+error: No matching impl found for `Bytes: Container<Item = u16>`
+   ┌─ src/lib.nr:35:5
+   │
+35 │     head(b)
+   │     ---- No impl for `Bytes: Container<Item = u16>`
+   │
+
+error: No matching impl found for `Bytes: Width<W = 8>`
+   ┌─ src/lib.nr:39:5
+   │
+39 │     width_of::<Bytes>()
+   │     ----------------- No impl for `Bytes: Width<W = 8>`
+   │
+
+error: No matching impl found for `u8: Width<W = 8>`
+   ┌─ src/lib.nr:43:5
+   │
+43 │     width_of::<u8>()
+   │     -------------- No impl for `u8: Width<W = 8>`
+   │
+
+error: No matching impl found for `u16: Width<W = _>`
+   ┌─ src/lib.nr:51:5
+   │
+51 │     any_width::<u16>()
+   │     ---------------- No impl for `u16: Width<W = _>`
+   │
+
+Aborting due to 4 previous errors

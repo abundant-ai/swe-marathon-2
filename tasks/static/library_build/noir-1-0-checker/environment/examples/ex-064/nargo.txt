@@ -1,0 +1,38 @@
+warning: unused variable turnout
+   ┌─ src/main.nr:15:9
+   │
+15 │     let turnout = SEATS;
+   │         ------- unused variable
+   │
+
+warning: unused variable quorum
+   ┌─ src/main.nr:14:27
+   │
+14 │ fn main(ballots: [u8; 7], quorum: pub u32) -> pub bool {
+   │                           ------ unused variable
+   │
+
+warning: unused function margin
+   ┌─ src/main.nr:20:4
+   │
+20 │ fn margin(yes: u32) -> u64 {
+   │    ------ unused function
+   │
+
+error: cannot find `quorom` in this scope
+   ┌─ src/main.nr:17:15
+   │
+17 │     yes * 2 > quorom
+   │               ------ not found in this scope
+   │
+
+error: expected type u64, found type u32
+   ┌─ src/main.nr:20:24
+   │
+20 │ fn margin(yes: u32) -> u64 {
+   │                        --- expected u64 because of return type
+21 │     yes
+   │     --- u32 returned here
+   │
+
+Aborting due to 2 previous errors

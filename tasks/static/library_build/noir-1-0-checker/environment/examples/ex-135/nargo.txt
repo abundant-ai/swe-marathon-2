@@ -1,0 +1,30 @@
+Called my_struct_attribute!
+Called my_function_attribute!
+warning: unused variable s
+  ┌─ src/lib.nr:4:33
+  │
+4 │ comptime fn my_struct_attribute(s: TypeDefinition) {
+  │                                 - unused variable
+  │
+
+warning: unused variable f
+   ┌─ src/lib.nr:11:35
+   │
+11 │ comptime fn my_function_attribute(f: FunctionDefinition) {
+   │                                   - unused variable
+   │
+
+warning: struct `Foo` is never constructed
+  ┌─ src/lib.nr:2:8
+  │
+2 │ struct Foo {}
+  │        --- struct is never constructed
+  │
+
+warning: unused function foo
+  ┌─ src/lib.nr:9:4
+  │
+9 │ fn foo() {}
+  │    --- unused function
+  │
+

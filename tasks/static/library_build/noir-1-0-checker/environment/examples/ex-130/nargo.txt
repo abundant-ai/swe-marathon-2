@@ -1,0 +1,7 @@
+warning: unused function get_sqrt
+  ┌─ src/lib.nr:4:18
+  │
+4 │ unconstrained fn get_sqrt(number: Field) -> Field {
+  │                  -------- unused function
+  │
+

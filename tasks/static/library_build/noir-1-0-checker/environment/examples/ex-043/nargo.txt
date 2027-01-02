@@ -1,0 +1,22 @@
+warning: Unsafe block must have a safety comment above it
+   ┌─ src/main.nr:14:18
+   │
+14 │     let winner = unsafe { best_index(bids) };
+   │                  ------ The comment must start with the "Safety: " word
+   │
+
+error: Fields cannot be compared, try casting to an integer first
+   ┌─ src/main.nr:15:12
+   │
+15 │     assert(bids[winner] > reserve);
+   │            ----------------------
+   │
+
+error: Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block
+   ┌─ src/main.nr:16:17
+   │
+16 │     let check = best_index(bids);
+   │                 ----------------
+   │
+
+Aborting due to 2 previous errors

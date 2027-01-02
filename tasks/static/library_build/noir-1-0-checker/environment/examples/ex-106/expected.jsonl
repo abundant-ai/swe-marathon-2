@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 3, "column": 5, "message": "Bitwise operations are invalid on Field types. Try casting the operands to a sized integer type first."}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 5, "message": "Cannot cast `u8` as `bool`"}
+{"severity": "error", "file": "src/lib.nr", "line": 11, "column": 5, "message": "Cannot apply unary operator `-` to type `u64`"}
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 5, "message": "Integers must have the same signedness LHS is Signed, RHS is Unsigned"}

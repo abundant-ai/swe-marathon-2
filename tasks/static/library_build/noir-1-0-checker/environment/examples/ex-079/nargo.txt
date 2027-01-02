@@ -1,0 +1,22 @@
+warning: unused variable none
+  ┌─ src/main.nr:2:9
+  │
+2 │     let none = Option::none();
+  │         ---- unused variable
+  │
+
+warning: unused variable some
+  ┌─ src/main.nr:3:9
+  │
+3 │     let some = Option::some(3);
+  │         ---- unused variable
+  │
+
+error: Type annotation needed
+  ┌─ src/main.nr:2:16
+  │
+2 │     let none = Option::none();
+  │                ------------ Could not determine the type of the generic argument `T` declared on the struct `Option`
+  │
+
+Aborting due to 1 previous error

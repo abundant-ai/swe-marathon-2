@@ -1,0 +1,3 @@
+{"severity": "error", "file": "src/lib.nr", "line": 16, "column": 43, "message": "Expected type fn(u32) -> u32, found type unconstrained fn(u32) -> u32"}
+{"severity": "error", "file": "src/lib.nr", "line": 21, "column": 28, "message": "Converting an unconstrained fn to a non-unconstrained fn is unsafe"}
+{"severity": "error", "file": "src/lib.nr", "line": 28, "column": 5, "message": "Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block"}

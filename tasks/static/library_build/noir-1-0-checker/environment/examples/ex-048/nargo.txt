@@ -1,0 +1,22 @@
+warning: unused variable f
+  ┌─ src/lib.nr:2:48
+  │
+2 │ pub comptime fn derive_via(t: TraitDefinition, f: DeriveFunction) {
+  │                                                - unused variable
+  │
+
+error: Could not resolve 'DeriveFunction' in path
+  ┌─ src/lib.nr:2:51
+  │
+2 │ pub comptime fn derive_via(t: TraitDefinition, f: DeriveFunction) {
+  │                                                   --------------
+  │
+
+error: cannot find `HANDLERS` in this scope
+  ┌─ src/lib.nr:3:12
+  │
+3 │     assert(HANDLERS.insert(t, f), f"A derive_via function has already been registered for {t}");
+  │            -------- not found in this scope
+  │
+
+Aborting due to 2 previous errors

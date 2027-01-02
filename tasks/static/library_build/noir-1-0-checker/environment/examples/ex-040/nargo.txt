@@ -1,0 +1,29 @@
+warning: unused function log_area
+  ┌─ src/lib.nr:1:4
+  │
+1 │ fn log_area<T>(shape: T) where T: Area {
+  │    -------- unused function
+  │
+
+error: Could not resolve 'Area' in path
+  ┌─ src/lib.nr:1:35
+  │
+1 │ fn log_area<T>(shape: T) where T: Area {
+  │                                   ----
+  │
+
+error: No method named 'area' found for type 'T'
+  ┌─ src/lib.nr:2:13
+  │
+2 │     println(shape.area());
+  │             ------------
+  │
+
+error: Type annotation needed
+  ┌─ src/lib.nr:2:5
+  │
+2 │     println(shape.area());
+  │     ------- Could not determine the type of the generic argument `T` declared on the function `println`
+  │
+
+Aborting due to 3 previous errors

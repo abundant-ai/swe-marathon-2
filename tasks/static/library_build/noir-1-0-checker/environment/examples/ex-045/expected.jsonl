@@ -1,0 +1,1 @@
+{"severity": "error", "file": "src/main.nr", "line": 7, "column": 14, "message": "Expected type fn() -> Field, found type fn[(Field, Field)]() -> Field"}

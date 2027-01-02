@@ -1,0 +1,14 @@
+warning: unused function slow_function
+  ┌─ src/lib.nr:2:4
+  │
+2 │ fn slow_function() {}
+  │    ------------- unused function
+  │
+
+warning: unused function fast_function
+  ┌─ src/lib.nr:4:4
+  │
+4 │ fn fast_function() {}
+  │    ------------- unused function
+  │
+

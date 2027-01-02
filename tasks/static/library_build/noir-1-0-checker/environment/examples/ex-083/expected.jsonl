@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 35, "column": 5, "message": "No matching impl found for `Bytes: Container<Item = u16>`"}
+{"severity": "error", "file": "src/lib.nr", "line": 39, "column": 5, "message": "No matching impl found for `Bytes: Width<W = 8>`"}
+{"severity": "error", "file": "src/lib.nr", "line": 43, "column": 5, "message": "No matching impl found for `u8: Width<W = 8>`"}
+{"severity": "error", "file": "src/lib.nr", "line": 51, "column": 5, "message": "No matching impl found for `u16: Width<W = _>`"}

@@ -1,0 +1,20 @@
+error: expected type u32, found type u64
+   ┌─ src/lib.nr:55:1
+   │
+55 │ #[wrapper]
+   │ ---------- While running this function attribute
+   ·
+64 │             pub fn inner_lead(self) -> u32 {
+   │                                        --- expected u32 because of return type
+65 │                 self.inner.lead()
+   │                 ----------------- u64 returned here
+   │
+
+error: Expected type [u32; 4], found type [u32; 3]
+   ┌─ src/lib.nr:31:23
+   │
+31 │     let d: [u32; 4] = s.dims();
+   │                       --------
+   │
+
+Aborting due to 2 previous errors

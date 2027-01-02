@@ -1,0 +1,21 @@
+error: No method named 'weigh' found for type 'u16'
+   ┌─ src/lib.nr:27:36
+   │
+27 │             body = quote { $body + self.$fname.weigh() };
+   │                                    -------------------
+   ·
+39 │ #[derive(Weigh)]
+   │ ---------------- While running this function attribute
+   │
+
+error: No matching impl found for `u8: Tagged`
+   ┌─ src/lib.nr:61:19
+   │
+61 │                 <$first as Tagged>::tag()
+   │                   --------------- No impl for `u8: Tagged`
+   ·
+67 │ #[derive(Tagged)]
+   │ ----------------- While running this function attribute
+   │
+
+Aborting due to 2 previous errors

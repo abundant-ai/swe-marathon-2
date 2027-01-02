@@ -1,0 +1,15 @@
+error: cannot find `static_assert` in this scope
+  ┌─ src/main.nr:4:5
+  │
+4 │     static_assert(x + x == y, "expected 2 + 2 to equal 4");
+  │     ------------- not found in this scope
+  │
+
+error: cannot find `static_assert` in this scope
+  ┌─ src/main.nr:7:5
+  │
+7 │     static_assert(xs.len() == 3, "expected the input to have 3 elements");
+  │     ------------- not found in this scope
+  │
+
+Aborting due to 2 previous errors

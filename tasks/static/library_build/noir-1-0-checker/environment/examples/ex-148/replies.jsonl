@@ -1,0 +1,4 @@
+{"diagnostics": []}
+{"diagnostics": [{"severity": "error", "file": "src/rates.nr", "line": 5, "column": 33, "message": "expected type u64, found type u32"}, {"severity": "error", "file": "src/lib.nr", "line": 5, "column": 5, "message": "Integers must have the same bit width LHS is 32, RHS is 64"}]}
+{"diagnostics": [{"severity": "warning", "file": "src/rates.nr", "line": 6, "column": 9, "message": "unused variable extra"}, {"severity": "error", "file": "src/lib.nr", "line": 5, "column": 58, "message": "Could not resolve 'handling' in path"}]}
+{"diagnostics": []}

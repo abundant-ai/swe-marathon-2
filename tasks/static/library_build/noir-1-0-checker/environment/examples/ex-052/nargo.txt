@@ -1,0 +1,21 @@
+warning: struct `BigInt` is never constructed
+  ┌─ src/lib.nr:1:8
+  │
+1 │ struct BigInt<let N: u32> {
+  │        ------ struct is never constructed
+  │
+
+warning: unused function first
+  ┌─ src/lib.nr:7:8
+  │
+7 │     fn first(first: BigInt<N>, second: BigInt<N>) -> Self {
+  │        ----- unused function
+  │
+
+warning: unused function second
+   ┌─ src/lib.nr:12:8
+   │
+12 │     fn second(first: BigInt<N>, second: Self) -> Self {
+   │        ------ unused function
+   │
+

@@ -1,0 +1,22 @@
+error: secret is private and not visible from the current module
+  ┌─ src/lib.nr:4:27
+  │
+4 │ use store::{Record, make, secret};
+  │                           ------ secret is private
+  │
+
+error: Type `Draft` is more private than item `draft`
+   ┌─ src/store.nr:14:8
+   │
+14 │ pub fn draft(v: u32) -> Draft {
+   │        -----
+   │
+
+error: sealed is private and not visible from the current module
+   ┌─ src/lib.nr:11:7
+   │
+11 │     r.sealed
+   │       ------ sealed is private
+   │
+
+Aborting due to 3 previous errors

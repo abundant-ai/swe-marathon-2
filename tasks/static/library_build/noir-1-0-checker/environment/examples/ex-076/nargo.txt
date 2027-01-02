@@ -1,0 +1,15 @@
+warning: unused function derive_hash
+  ┌─ src/lib.nr:1:13
+  │
+1 │ comptime fn derive_hash(s: TypeDefinition) -> Quoted {
+  │             ----------- unused function
+  │
+
+error: Could not resolve 'meta' in path
+  ┌─ src/lib.nr:5:12
+  │
+5 │     crate::meta::make_trait_impl(
+  │            ----
+  │
+
+Aborting due to 1 previous error

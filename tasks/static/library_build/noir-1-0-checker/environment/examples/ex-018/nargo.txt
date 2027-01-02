@@ -1,0 +1,7 @@
+warning: unused function double_twice
+  ┌─ src/lib.nr:5:13
+  │
+5 │ comptime fn double_twice(code: Quoted) -> Quoted {
+  │             ------------ unused function
+  │
+

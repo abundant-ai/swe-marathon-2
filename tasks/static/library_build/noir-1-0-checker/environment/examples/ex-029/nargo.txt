@@ -1,0 +1,39 @@
+error: missing field z in struct Tile
+  ┌─ src/lib.nr:9:5
+  │
+9 │     Tile { x, y }
+  │     ----
+  │
+
+error: Type Tile has no member named height
+   ┌─ src/lib.nr:13:7
+   │
+13 │     t.height
+   │       ------
+   │
+
+error: Expected a tuple with 2 elements, found one with 3 elements
+   ┌─ src/lib.nr:17:9
+   │
+17 │     let (a, b, d) = c;
+   │         --------- The expression the tuple is assigned to has type `(u32,u32)`
+   │
+
+error: Non homogeneous array, different element types found at indices (0,1)
+   ┌─ src/lib.nr:22:6
+   │
+22 │     [a, b]
+   │      -  - but then found type u64
+   │      │   
+   │      Found type u32
+   │
+   = elements in an array must have the same type
+
+error: Expected a function, but found a(n) u32
+   ┌─ src/lib.nr:27:5
+   │
+27 │     scale(2)
+   │     --------
+   │
+
+Aborting due to 5 previous errors

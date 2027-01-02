@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/main.nr", "line": 6, "column": 9, "message": "unused variable array"}
+{"severity": "error", "file": "src/main.nr", "line": 3, "column": 14, "message": "No method named 'push_back' found for type '[_; 0]'"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 14, "message": "No method named 'push_back' found for type '[_; 0]'"}
+{"severity": "error", "file": "src/main.nr", "line": 6, "column": 17, "message": "No method named 'as_array' found for type '[_; 0]'"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 22, "message": "Type annotation needed"}

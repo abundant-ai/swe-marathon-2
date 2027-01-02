@@ -1,0 +1,36 @@
+warning: unused variable unused_total
+   ┌─ src/lib.nr:30:13
+   │
+30 │     let mut unused_total = 0;
+   │             ------------ unused variable
+   │
+
+warning: variable does not need to be mutable
+   ┌─ src/lib.nr:30:13
+   │
+30 │     let mut unused_total = 0;
+   │             ------------
+   │
+
+error: Mutable variable total captured in lambda must be a mutable reference
+  ┌─ src/lib.nr:5:9
+  │
+5 │         total += v;
+  │         ----- Use '&mut' instead of 'mut' to capture a mutable variable.
+  │
+
+error: Variable `y` must be mutable to be assigned to
+   ┌─ src/lib.nr:15:5
+   │
+15 │     y = y + 1;
+   │     -
+   │
+
+error: Cannot mutate immutable variable `y`
+   ┌─ src/lib.nr:21:18
+   │
+21 │     let r = &mut y;
+   │                  -
+   │
+
+Aborting due to 3 previous errors

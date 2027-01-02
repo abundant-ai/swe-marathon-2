@@ -1,0 +1,32 @@
+error: Method `is_empty` from trait `Balance` is not implemented
+   ┌─ src/lib.nr:15:18
+   │
+15 │ impl Balance for Account {
+   │                  ------- Please implement is_empty here
+   │
+
+error: Impl for type `Account` overlaps with existing impl
+   ┌─ src/lib.nr:21:6
+   │
+21 │ impl Audit for Account {
+   │      ----- Previous impl defined here
+   ·
+27 │ impl Audit for Account {
+   │                ------- Overlapping impl
+   │
+
+error: Multiple applicable items in scope
+   ┌─ src/lib.nr:34:5
+   │
+34 │     a.balance() + a.interest()
+   │     ----------- Multiple traits which provide `balance` are implemented and in scope: `Audit`, `Balance`
+   │
+
+error: No method named 'interest' found for type 'Account'
+   ┌─ src/lib.nr:34:19
+   │
+34 │     a.balance() + a.interest()
+   │                   ------------
+   │
+
+Aborting due to 4 previous errors

@@ -1,0 +1,1 @@
+{"severity": "error", "file": "src/lib.nr", "line": 4, "column": 12, "message": "Impl for type `(Field, Field)` overlaps with existing impl"}

@@ -1,0 +1,6 @@
+[package]
+name = "ex_070"
+type = "lib"
+authors = [""]
+
+[dependencies]

@@ -1,0 +1,31 @@
+error: Fixed expects 1 generic but 2 were given
+   ┌─ src/lib.nr:29:17
+   │
+29 │ pub fn price(p: Fixed<100, 2>) -> u64 {
+   │                 -----
+   │
+
+error: expected type [u64; 6], found type [u64; 5]
+   ┌─ src/lib.nr:21:42
+   │
+21 │ pub fn both(a: [u64; 2], b: [u64; 3]) -> [u64; 6] {
+   │                                          -------- expected [u64; 6] because of return type
+22 │     join(a, b)
+   │     ---------- [u64; 5] returned here
+   │
+
+error: Expected 1 generic from this function, but 2 were provided
+   ┌─ src/lib.nr:26:5
+   │
+26 │     scale_of::<100, 10>()
+   │     -------------------
+   │
+
+error: Type annotation needed
+   ┌─ src/lib.nr:38:17
+   │
+38 │     let empty = nothing();
+   │                 ------- Could not determine the type of the generic argument `T` declared on the function `nothing`
+   │
+
+Aborting due to 4 previous errors

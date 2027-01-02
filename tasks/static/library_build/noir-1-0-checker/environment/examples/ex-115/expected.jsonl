@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 18, "message": "Method `is_empty` from trait `Balance` is not implemented"}
+{"severity": "error", "file": "src/lib.nr", "line": 21, "column": 6, "message": "Impl for type `Account` overlaps with existing impl"}
+{"severity": "error", "file": "src/lib.nr", "line": 34, "column": 5, "message": "Multiple applicable items in scope"}
+{"severity": "error", "file": "src/lib.nr", "line": 34, "column": 19, "message": "No method named 'interest' found for type 'Account'"}

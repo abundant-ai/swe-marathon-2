@@ -1,0 +1,68 @@
+warning: unused function helper
+   ┌─ src/lib.nr:79:4
+   │
+79 │ fn helper() -> u8 {
+   │    ------ unused function
+   │
+
+error: Duplicate definitions of function with name helper found
+   ┌─ src/lib.nr:79:4
+   │
+79 │ fn helper() -> u8 {
+   │    ------ First definition found here
+   ·
+83 │ fn helper() -> u8 {
+   │    ------ Second definition found here
+   │
+
+error: Method `double` from trait `Sized2` is not implemented
+   ┌─ src/lib.nr:25:17
+   │
+25 │ impl Sized2 for Tag {
+   │                 --- Please implement double here
+   │
+
+error: Impl for type `Tag` overlaps with existing impl
+   ┌─ src/lib.nr:35:6
+   │
+35 │ impl Kind for Tag {
+   │      ---- Previous impl defined here
+   ·
+41 │ impl Kind for Tag {
+   │               --- Overlapping impl
+   │
+
+error: Multiple trait impls match the object type `Tag`
+   ┌─ src/lib.nr:48:5
+   │
+48 │     t.kind()
+   │     ------ Ambiguous impl
+   │
+   = Candidate 1: `Tag: Kind`
+   = Candidate 2: `Tag: Kind`
+
+error: Multiple applicable items in scope
+   ┌─ src/lib.nr:72:5
+   │
+72 │     t.go()
+   │     ------ Multiple traits which provide `go` are implemented and in scope: `A`, `B`
+   │
+
+error: no associated item named `default` found for `Tag`
+   ┌─ src/lib.nr:76:10
+   │
+76 │     Tag::default()
+   │          ------- a path can only name an associated type, constant or function of `Tag`
+   │
+
+error: The trait bound `Tag: Named` is not satisfied
+   ┌─ src/lib.nr:6:20
+   │
+ 6 │ pub trait Labeled: Named {
+   │                    ----- required by this bound in `Labeled`
+   ·
+19 │ impl Labeled for Tag {
+   │                  --- The trait `Named` is not implemented for `Tag`
+   │
+
+Aborting due to 7 previous errors

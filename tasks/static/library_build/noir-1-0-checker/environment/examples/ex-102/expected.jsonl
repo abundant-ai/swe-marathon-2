@@ -1,0 +1,4 @@
+{"severity": "error", "file": "src/lib.nr", "line": 13, "column": 5, "message": "No matching impl found for `Coin: Ord`"}
+{"severity": "error", "file": "src/lib.nr", "line": 17, "column": 5, "message": "No matching impl found for `Coin: Eq`"}
+{"severity": "error", "file": "src/lib.nr", "line": 25, "column": 5, "message": "No matching impl found for `Coin: Default`"}
+{"severity": "error", "file": "src/lib.nr", "line": 33, "column": 5, "message": "No matching impl found for `u8: From<u64>`"}

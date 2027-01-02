@@ -1,0 +1,22 @@
+error: Function expects 2 parameters but 3 were given
+   ┌─ src/lib.nr:13:74
+   │
+13 │         current = if index_bits[i] { compress(path[i], current) } else { compress(current, path[i], 0) };
+   │                                                                          -----------------------------
+   │
+
+error: No matching impl found for `Node: Eq`
+   ┌─ src/lib.nr:19:5
+   │
+19 │     a == b
+   │     ------ No impl for `Node: Eq`
+   │
+
+error: Index 2 is out of bounds for this tuple (Field, Field) of length 2
+   ┌─ src/lib.nr:23:13
+   │
+23 │     t.0 + t.2
+   │             -
+   │
+
+Aborting due to 3 previous errors

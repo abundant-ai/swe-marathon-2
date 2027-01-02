@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 15, "column": 9, "message": "unused variable q"}
+{"severity": "error", "file": "src/lib.nr", "line": 10, "column": 21, "message": "Comptime-only type `Quoted` cannot be used in non-comptime function"}
+{"severity": "error", "file": "src/lib.nr", "line": 7, "column": 29, "message": "Non-comptime variable `x` referenced in comptime code"}
+{"severity": "error", "file": "src/lib.nr", "line": 11, "column": 5, "message": "`quote` cannot be used in runtime code"}
+{"severity": "error", "file": "src/lib.nr", "line": 15, "column": 13, "message": "`quote` cannot be used in runtime code"}

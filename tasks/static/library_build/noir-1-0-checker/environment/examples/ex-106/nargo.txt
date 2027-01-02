@@ -1,0 +1,29 @@
+error: Bitwise operations are invalid on Field types. Try casting the operands to a sized integer type first.
+  ┌─ src/lib.nr:3:5
+  │
+3 │     x & 0xff
+  │     --------
+  │
+
+error: Cannot cast `u8` as `bool`
+  ┌─ src/lib.nr:7:5
+  │
+7 │     flag as bool
+  │     ------------ Compare with zero instead: ` != 0`
+  │
+
+error: Cannot apply unary operator `-` to type `u64`
+   ┌─ src/lib.nr:11:5
+   │
+11 │     -balance
+   │     --------
+   │
+
+error: Integers must have the same signedness LHS is Signed, RHS is Unsigned
+   ┌─ src/lib.nr:15:5
+   │
+15 │     debt + rate
+   │     -----------
+   │
+
+Aborting due to 4 previous errors

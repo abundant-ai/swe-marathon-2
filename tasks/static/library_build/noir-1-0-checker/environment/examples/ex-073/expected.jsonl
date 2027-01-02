@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 4, "message": "unused function example"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 14, "message": "Could not resolve 'Foo' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 2, "column": 20, "message": "Could not resolve 'Foo2' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 4, "column": 11, "message": "Could not resolve 'Foo' in path"}
+{"severity": "error", "file": "src/lib.nr", "line": 5, "column": 11, "message": "Could not resolve 'Foo2' in path"}

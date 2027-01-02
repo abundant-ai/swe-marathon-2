@@ -1,0 +1,22 @@
+error: overtime_rate is private and not visible from the current module
+  ┌─ src/lib.nr:4:24
+  │
+4 │ use rates::{base_rate, overtime_rate};
+  │                        ------------- overtime_rate is private
+  │
+
+error: Type `Level` is more private than item `promote`
+   ┌─ src/staff.nr:10:8
+   │
+10 │ pub fn promote(e: Employee) -> Level {
+   │        -------
+   │
+
+error: Could not resolve 'bonus' in path
+   ┌─ src/lib.nr:11:65
+   │
+11 │     (base as u64) * base_rate(e.band) + (extra as u64) * rates::bonus(e.band)
+   │                                                                 -----
+   │
+
+Aborting due to 3 previous errors

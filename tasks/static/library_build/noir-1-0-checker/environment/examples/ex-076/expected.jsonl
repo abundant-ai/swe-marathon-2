@@ -1,0 +1,2 @@
+{"severity": "warning", "file": "src/lib.nr", "line": 1, "column": 13, "message": "unused function derive_hash"}
+{"severity": "error", "file": "src/lib.nr", "line": 5, "column": 12, "message": "Could not resolve 'meta' in path"}

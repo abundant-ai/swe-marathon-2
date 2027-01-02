@@ -1,0 +1,7 @@
+warning: struct `Bar` is never constructed
+  ┌─ src/lib.nr:6:8
+  │
+6 │ struct Bar {
+  │        --- struct is never constructed
+  │
+

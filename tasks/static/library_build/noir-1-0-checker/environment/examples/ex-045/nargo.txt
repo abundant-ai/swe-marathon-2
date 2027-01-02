@@ -1,0 +1,8 @@
+error: Expected type fn() -> Field, found type fn[(Field, Field)]() -> Field
+  ┌─ src/main.nr:7:14
+  │
+7 │   assert(foo(|| x + y) == 100); // error :(
+  │              --------
+  │
+
+Aborting due to 1 previous error

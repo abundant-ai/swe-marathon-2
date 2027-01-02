@@ -1,0 +1,5 @@
+{"severity": "warning", "file": "src/main.nr", "line": 17, "column": 60, "message": "unused variable receipts"}
+{"severity": "warning", "file": "src/main.nr", "line": 22, "column": 4, "message": "unused function audit"}
+{"severity": "error", "file": "src/main.nr", "line": 17, "column": 70, "message": "Invalid type found in the entry point to a program"}
+{"severity": "error", "file": "src/main.nr", "line": 22, "column": 16, "message": "unnecessary pub keyword on parameter for function audit"}
+{"severity": "error", "file": "src/main.nr", "line": 22, "column": 39, "message": "unnecessary pub keyword on return type for function audit"}

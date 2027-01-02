@@ -1,0 +1,3 @@
+{"severity": "error", "file": "src/lib.nr", "line": 18, "column": 13, "message": "Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block"}
+{"severity": "error", "file": "src/lib.nr", "line": 33, "column": 10, "message": "Call to unconstrained function from constrained function is unsafe and must be in an unconstrained function or unsafe block"}
+{"severity": "error", "file": "src/lib.nr", "line": 41, "column": 11, "message": "Converting an unconstrained fn to a non-unconstrained fn is unsafe"}

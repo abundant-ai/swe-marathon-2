@@ -1,0 +1,20 @@
+error: Impl for type `Route` overlaps with existing impl
+   ┌─ src/lib.nr:10:6
+   │
+10 │ impl Fee for Route {
+   │      --- Previous impl defined here
+   ·
+16 │ impl Fee for Route {
+   │              ----- Overlapping impl
+   │
+
+error: Multiple trait impls match the object type `Route`
+   ┌─ src/lib.nr:23:5
+   │
+23 │     r.fee() + 1
+   │     ----- Ambiguous impl
+   │
+   = Candidate 1: `Route: Fee`
+   = Candidate 2: `Route: Fee`
+
+Aborting due to 2 previous errors

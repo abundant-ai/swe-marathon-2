@@ -1,0 +1,5 @@
+{"severity": "error", "file": "src/lib.nr", "line": 26, "column": 36, "message": "Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime"}
+{"severity": "error", "file": "src/lib.nr", "line": 30, "column": 32, "message": "Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime"}
+{"severity": "error", "file": "src/lib.nr", "line": 35, "column": 5, "message": "Variable `s` must be mutable to be assigned to"}
+{"severity": "error", "file": "src/lib.nr", "line": 38, "column": 5, "message": "Expected type &mut _, found type &u32"}
+{"severity": "error", "file": "src/lib.nr", "line": 38, "column": 6, "message": "`r` is a `&` reference, so it cannot be written to"}

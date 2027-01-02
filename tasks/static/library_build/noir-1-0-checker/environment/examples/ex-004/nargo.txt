@@ -1,0 +1,15 @@
+warning: unused variable self
+  ┌─ src/lib.nr:4:12
+  │
+4 │     fn foo(self) -> Field { 3 }
+  │            ---- unused variable
+  │
+
+error: Could not resolve 'Foo' in path
+  ┌─ src/lib.nr:3:9
+  │
+3 │ impl<T> Foo<T> {
+  │         ---
+  │
+
+Aborting due to 1 previous error

@@ -1,0 +1,22 @@
+warning: unused trait DoNothing
+  ┌─ src/lib.nr:4:7
+  │
+4 │ trait DoNothing {
+  │       --------- unused trait
+  │
+
+warning: unused function derive_do_nothing_alt
+   ┌─ src/lib.nr:31:13
+   │
+31 │ comptime fn derive_do_nothing_alt(s: TypeDefinition) -> Quoted {
+   │             --------------------- unused function
+   │
+
+error: Could not resolve 'meta' in path
+   ┌─ src/lib.nr:49:12
+   │
+49 │     crate::meta::make_trait_impl(
+   │            ----
+   │
+
+Aborting due to 1 previous error

@@ -1,0 +1,7 @@
+warning: unused function check
+  ┌─ src/lib.nr:7:8
+  │
+7 │     fn check(self) {
+  │        ----- unused function
+  │
+

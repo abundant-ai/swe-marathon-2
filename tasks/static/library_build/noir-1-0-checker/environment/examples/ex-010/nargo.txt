@@ -1,0 +1,29 @@
+warning: unused variable area
+  ┌─ src/main.nr:5:9
+  │
+5 │     let area = geometry::Area::area(rectangle);
+  │         ---- unused variable
+  │
+
+error: Could not resolve 'geometry' in path
+  ┌─ src/main.nr:1:5
+  │
+1 │ use geometry::Rectangle;
+  │     --------
+  │
+
+error: Could not resolve 'Rectangle' in path
+  ┌─ src/main.nr:4:21
+  │
+4 │     let rectangle = Rectangle { width: 1, height: 2};
+  │                     ---------
+  │
+
+error: Could not resolve 'geometry' in path
+  ┌─ src/main.nr:5:16
+  │
+5 │     let area = geometry::Area::area(rectangle);
+  │                --------
+  │
+
+Aborting due to 3 previous errors

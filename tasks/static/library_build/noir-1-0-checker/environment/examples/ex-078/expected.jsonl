@@ -1,0 +1,8 @@
+{"severity": "warning", "file": "src/main.nr", "line": 36, "column": 13, "message": "Unnecessary `unsafe` block"}
+{"severity": "warning", "file": "src/main.nr", "line": 3, "column": 4, "message": "unused function sqrt_oracle"}
+{"severity": "error", "file": "src/main.nr", "line": 2, "column": 1, "message": "Usage of the `#[oracle]` function attribute is only valid on unconstrained functions"}
+{"severity": "error", "file": "src/main.nr", "line": 6, "column": 10, "message": "Cannot mutate immutable variable `x`"}
+{"severity": "error", "file": "src/main.nr", "line": 27, "column": 22, "message": "Cannot pass a reference from an unconstrained runtime to an constrained runtime"}
+{"severity": "error", "file": "src/main.nr", "line": 29, "column": 22, "message": "Vectors cannot be returned from an unconstrained runtime to a constrained runtime"}
+{"severity": "error", "file": "src/main.nr", "line": 31, "column": 22, "message": "Functions cannot be returned from an unconstrained runtime to a constrained runtime"}
+{"severity": "error", "file": "src/main.nr", "line": 34, "column": 19, "message": "Cannot pass a mutable reference from a constrained runtime to an unconstrained runtime"}

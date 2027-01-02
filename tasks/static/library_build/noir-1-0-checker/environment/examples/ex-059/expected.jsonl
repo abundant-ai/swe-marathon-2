@@ -1,0 +1,4 @@
+{"severity": "warning", "file": "src/main.nr", "line": 2, "column": 9, "message": "unused variable legs"}
+{"severity": "warning", "file": "src/main.nr", "line": 10, "column": 9, "message": "unused variable zero"}
+{"severity": "error", "file": "src/main.nr", "line": 4, "column": 15, "message": "Could not resolve 'Animal' in path"}
+{"severity": "error", "file": "src/main.nr", "line": 10, "column": 20, "message": "Object type is unknown in field access"}
