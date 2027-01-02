@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 1: Main Window, Project Open, Layer Tree, and Map Canvas
+
+Launch both SUBMISSION (`/cua/bin/run-submission-wide flood_city.qgz`) and REFERENCE (`/cua/bin/run-reference-wide flood_city.qgz`) at full 1280x800 width, fit both main windows to 1280x800 at 0,0, and verify core project loading, full status bar readouts, all five layers (including on-the-fly reprojected `roads` and `parcels`), visibility/stacking controls, and `.qgz` save persistence using paired raised screenshots (`/cua/bin/raise-wide`).
+"""
+max_turns = 95
+
+[[criterion]]
+id = "project_layers.1"
+description = """
+[Setup: Open `flood_city.qgz` in both programs at 1280x800 wide mode and capture paired raised screenshots via `/cua/bin/raise-wide`.] Both main windows open cleanly with matching project window title (`Flood City Analysis {P:title_suffix}` as reported by `/cua/bin/show titles`), top menu bar (Project, Edit, View, Layer, Settings, Raster, Help), Layers panel listing all five bound layers (`river_centerline`, `roads`, `buildings`, `parcels`, `elevation_dem`) with visible symbol swatches, rendered Map Canvas displaying categorized district buildings, blue river channel, on-the-fly reprojected `roads` lines, `parcels` outlines over the colored elevation DEM, and unclipped status bar displaying coordinates, legible numeric scale, and `EPSG:32618` (a non-modal offline font notice banner is permitted). Confirm via `/cua/bin/show titles`.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "project_layers.2"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Unchecking `elevation_dem`, `parcels`, and `roads` in the Layers panel visibly removes the DEM background, parcel outlines, and road lines from the Map Canvas (leaving buildings and river on a plain background), and re-checking all three restores the full five-layer composite identically in both programs.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "project_layers.3"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs.] Reordering `elevation_dem` above `buildings` in the Layers panel changes the canvas draw stacking order identically so the opaque DEM obscures lower vector layers while leaving layers above it visible, and moving `elevation_dem` back to the bottom restores all vector layers on top.
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "project_layers.4"
+description = """
+[Setup: `flood_city.qgz` open at 1280x800 in both programs with `parcels` unchecked and `elevation_dem` at the bottom.] Saving via `Project > Save As...` to `saved_layers.qgz` in `/cua/sub` and `/cua/ref` writes a valid compressed QGIS project archive preserving `EPSG:32618`, one-to-one bound layer IDs, effective layer draw order and visibility, normalized datasources, complete categorized district symbols and renderers, and valid layout contents matching the reference as verified by `/cua/bin/show project saved_layers.qgz` (`RESULT: MATCH`). Closing both apps and reopening `saved_layers.qgz` at 1280x800 reproduces the saved state cleanly on paired screenshots with `parcels` unchecked, `buildings` visible on top, and `elevation_dem` at the bottom.
+"""
+type = "binary"
+weight = 0.03125

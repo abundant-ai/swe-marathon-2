@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2-software-engineering-qgis-rebuild"
+description = "Clean-room rebuild of QGIS 3.40.6 (CRS/PROJ projections, vector & raster processing, GeoPackage/Shapefile/GeoJSON/GeoTIFF I/O, .qgs/.qgz project persistence, cartographic symbology & print layout PDF/PNG rendering, headless qgis_process CLI, and interactive Qt desktop GUI), graded on deterministic geospatial parity checks and side-by-side Qt desktop CUA sessions."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+category = "software-engineering"
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 65536
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 36000
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 65536
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+# Oddish resolves this from platform credentials at launch; read by the CUA stage only.
+QGIS_CUA_API_KEY = "${ANTHROPIC_API_KEY}"

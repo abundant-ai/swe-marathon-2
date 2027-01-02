@@ -1,0 +1,39 @@
+[cua]
+description = """
+## Session 6: Print Layout Designer, GUI Map Export, and Headless Cross-Surface Round-Trip
+
+Launch both programs on `flood_city.qgz` at wide 1280x800 resolution, open Print Layout `{P:layout_name}`, edit its title, save via `Project > Save As...` to `flood_report.qgz`, export PNG and PDF from the GUI, and verify that both the saved project XML and headless `qgis_process` reproduce the updated Print Layout title and map.
+"""
+max_turns = 115
+
+[[criterion]]
+id = "print_layout.1"
+description = """
+[Setup: `flood_city.qgz` open in wide 1280x800 mode.] Opening `Project > Layouts > {P:layout_name}` launches the Print Layout Designer showing the page with the framed city map, title label (`Flood Exposure Map {P:title_suffix}`), Legend item, and metric Scale Bar matching the reference layout (capture paired raised full-width screenshots via `/cua/bin/raise-wide`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "print_layout.2"
+description = """
+[Setup: Print Layout `{P:layout_name}` open in both programs.] Selecting the title label item (`MapTitle`) in the Print Layout Designer, changing its text in Item Properties to `Flood Report {P:title_suffix}`, and saving the project via `Project > Save As...` to `flood_report.qgz` inside `/cua/sub` and `/cua/ref` (use `/cua/bin/activate {P:layout_name}` or explicit `xdotool windowraise`/`windowfocus` on the Designer window when switching back) visibly updates the title on the Print Layout page and persists the edited label text confirmed by `/cua/bin/show project flood_report.qgz` (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "print_layout.3"
+description = """
+[Setup: Updated Print Layout `{P:layout_name}` open in both programs after saving `flood_report.qgz`.] Exporting via `Layout > Export as Image...` to `layout_gui.png` and `Layout > Export as PDF...` to `layout_gui.pdf` inside `/cua/sub` and `/cua/ref` produces non-blank, visually matching rendered maps displaying the updated `Flood Report {P:title_suffix}` title in the header region, confirmed by `/cua/bin/show png layout_gui.png` and `/cua/bin/show pdf layout_gui.pdf` (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
+
+[[criterion]]
+id = "print_layout.4"
+description = """
+[Setup: After saving `flood_report.qgz` containing the edited Print Layout in both programs.] Running `/cua/bin/show headless-export flood_report.qgz {P:layout_name} layout_cli.pdf` verifies the saved project XML, executes each build's isolated headless `qgis_process` (`native:printlayouttopdf`) without disturbing the live GUI, and produces matching PDF renders with the updated title (`RESULT: MATCH`).
+"""
+type = "binary"
+weight = 0.03125
