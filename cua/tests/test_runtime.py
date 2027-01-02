@@ -13,7 +13,7 @@ import threading
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import httpx
 import pytest
@@ -1870,6 +1870,75 @@ def test_split_votes_fail_closed_and_missing_rejudge_shots_error(
     )
     with pytest.raises(FileNotFoundError):
         select_shots_for_criterion(ev, "c1")
+
+
+def test_aggregate_verdicts_preserves_app_defect_over_insufficient_evidence() -> None:
+    """Tied or majority app_defect votes must not be overwritten by insufficient_evidence."""
+
+    def _vote(
+        score: float,
+        failure_source: Literal["none", "app_defect", "insufficient_evidence"],
+        reason: str,
+    ) -> CriterionVerdict:
+        status: Literal["pass", "partial", "fail"] = (
+            "pass" if score >= 1.0 else "fail" if score <= 0.0 else "partial"
+        )
+        return CriterionVerdict(
+            criterion_id="broken",
+            status=status,
+            score=score,
+            failure_source=failure_source,
+            reason=reason,
+        )
+
+    app_defect = _vote(0.0, "app_defect", "dialog crashed on submit")
+    insufficient = _vote(0.0, "insufficient_evidence", "did not open dialog")
+
+    # Tied failure votes must pick app_defect regardless of vote order.
+    tied_ab = aggregate_verdicts([app_defect, insufficient])
+    tied_ba = aggregate_verdicts([insufficient, app_defect])
+    assert tied_ab.failure_source == "app_defect"
+    assert tied_ab.reason == "dialog crashed on submit"
+    assert tied_ba.failure_source == "app_defect"
+    assert tied_ba.reason == "dialog crashed on submit"
+
+    # Majority app_defect must beat a trailing insufficient_evidence vote.
+    maj_defect = aggregate_verdicts([app_defect, app_defect, insufficient])
+    assert maj_defect.failure_source == "app_defect"
+
+    # Majority insufficient_evidence is respected when 2 of 3 failing votes agree.
+    maj_insufficient = aggregate_verdicts([app_defect, insufficient, insufficient])
+    assert maj_insufficient.failure_source == "insufficient_evidence"
+
+    # Partial-credit tie also prefers app_defect over insufficient_evidence.
+    partial_tie = aggregate_verdicts(
+        [
+            _vote(0.5, "app_defect", "missing save button"),
+            _vote(0.5, "insufficient_evidence", "scrolled off screen"),
+        ]
+    )
+    assert partial_tie.status == "partial"
+    assert partial_tie.failure_source == "app_defect"
+
+    # Downstream: under unmeasured="exclude", a tied app_defect must not be excluded into reward=1.0.
+    report = CuaReport(
+        backend="test",
+        explorer_model="fake",
+        verdicts=[
+            tied_ab,
+            CriterionVerdict(
+                criterion_id="healthy",
+                status="pass",
+                score=1.0,
+                failure_source="none",
+                reason="worked",
+            ),
+        ],
+    )
+    report.exclude_unmeasured(max_weight=0.5)
+    assert not report.verdicts[0].excluded
+    assert report.all_passed is False
+    assert report.reward == pytest.approx(0.5)
 
 
 def test_long_params_json_x11_punctuation_and_transient_status_regex() -> None:

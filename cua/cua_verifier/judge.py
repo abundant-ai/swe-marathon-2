@@ -294,8 +294,31 @@ def _sum_usage(verdicts: list[CriterionVerdict]) -> TokenUsage | None:
     )
 
 
+_FAILURE_SOURCE_PRIORITY: dict[str, int] = {
+    "app_defect": 3,
+    "insufficient_evidence": 2,
+    "none": 1,
+    "infra_error": 0,
+}
+
+
 def aggregate_verdicts(verdicts: list[CriterionVerdict]) -> CriterionVerdict:
-    """Aggregate repeated verdicts via majority/median score and agreement."""
+    """Aggregate repeated verdicts via majority/median score and agreement.
+
+    Called by ``MultimodalJudge.grade_criterion`` (across judge votes) and
+    ``run_cua`` (across explorer rollouts). When non-passing votes share the
+    winning score with mixed ``failure_source`` values, chooses the modal
+    ``failure_source`` and breaks ties conservatively toward ``app_defect``
+    over ``insufficient_evidence`` so a demonstrated defect is not discarded.
+
+    Args:
+        verdicts: Non-empty sequence of per-sample verdicts for one criterion.
+
+    Returns:
+        Aggregated verdict carrying the chosen score, status, representative
+        metadata, per-sample scores, agreement ratio, summed token usage, and
+        total latency.
+    """
     valid = [v for v in verdicts if v.status != "error"]
     if not valid:
         return verdicts[0]
@@ -310,13 +333,26 @@ def aggregate_verdicts(verdicts: list[CriterionVerdict]) -> CriterionVerdict:
 
     agree_count = sum(1 for s in scores if s == chosen_score)
     agreement = round(agree_count / len(scores), 4) if scores else None
-    representative = next(
-        v for v in reversed(valid) if _verdict_score(v) == chosen_score
-    )
+    matching = [v for v in valid if _verdict_score(v) == chosen_score]
+    chosen_status = status_from_score(chosen_score)
+    if chosen_status == "pass" or len(matching) == 1:
+        representative = matching[-1]
+    else:
+        source_counts = Counter(v.failure_source for v in matching)
+        chosen_source = max(
+            source_counts,
+            key=lambda src: (
+                source_counts[src],
+                _FAILURE_SOURCE_PRIORITY.get(src, -1),
+            ),
+        )
+        representative = next(
+            v for v in reversed(matching) if v.failure_source == chosen_source
+        )
     return representative.model_copy(
         update={
             "score": chosen_score,
-            "status": status_from_score(chosen_score),
+            "status": chosen_status,
             "samples": scores,
             "agreement": agreement,
             "usage": _sum_usage(verdicts),
