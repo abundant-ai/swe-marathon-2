@@ -1,0 +1,8 @@
+# Private material staged at packaging time and kept out of this repository: the assets, trust files and expected
+# reports of the private cases (tests/private/) and the reference validator's source (solution/validator/).
+tests/private/
+solution/validator/
+experiment/
+__pycache__/
+*.pyc
+.ruff_cache/

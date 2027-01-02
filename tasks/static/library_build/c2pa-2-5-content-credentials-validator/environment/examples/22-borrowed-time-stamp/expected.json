@@ -1,0 +1,136 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546",
+  "verdict": "Invalid"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
+        "softwareAgent": {
+         "name": "Photo Lab",
+         "version": "4.16"
+        },
+        "when": "2026-04-20T16:17:00Z"
+       },
+       {
+        "action": "c2pa.converted"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "exclusions": [
+       {
+        "length": 3970,
+        "start": 20
+       }
+      ],
+      "hash": "b64'7oh7pvDwoE86mXxsFO0V+K/usFkNdfkgIcJfivdkY8U5WcpBu71SFVNUh3uB/oYD'",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha384",
+     "claim_generator_info": {
+      "name": "Desk Editor",
+      "specVersion": "2.5.0",
+      "version": "1.2.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'PbvSuXoIqt9WQmJ7ifsjHI6fw4hTqDQwG41fPB7KQ+3pWz18zFl+q4iTozttCwnE'",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'y00BUvDSOc5/plXPgw6D+z4P70ihXudaSQdaNEZdIt6yh4dJ/HjAus8gBa8zTYZ0'",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:b528f32f-01c9-4dab-b256-41883978e6e0",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546",
+    "signature": {
+     "algorithm": "ES256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919695718",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 35",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2026-10-31T00:00:00Z",
+       "notBefore": "2024-06-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [
+      {
+       "code": "claimSignature.outsideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.signature"
+      }
+     ],
+     "informational": [
+      {
+       "code": "timeStamp.mismatch",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:1dcf59ec-2220-4e92-bfed-0ac5c55b7546": "WellFormed"
+ }
+}

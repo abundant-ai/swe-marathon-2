@@ -1,0 +1,155 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia",
+        "softwareAgent": {
+         "name": "Field Camera",
+         "version": "6.16"
+        },
+        "when": "2025-12-25T18:51:15Z"
+       },
+       {
+        "action": "c2pa.drawing"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha384",
+      "exclusions": [
+       {
+        "length": 4502,
+        "start": 20
+       }
+      ],
+      "hash": "b64'r5d/+IZHOty3Qzg2IKi34uwba4Kgyi95ano/3XRyCYsDNFcK0HcyuED4/VSEvs0+'",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Council vote",
+      "photoshop:City": "Nairobi"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha384",
+     "claim_generator_info": {
+      "name": "Provenance Workbench",
+      "version": "3.2.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'fzkGhHtlGx93c3ngxH6i3fIVx1fKhWpJ4QQKIcECMDqAxswsDaMGeIKoKmZJRrcP'",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'2gUh9RX0uKmgFNdoaWCb/mGwZg80hVwHwx+XJQgTH6Y8MhMnvQ6cPvFSS5cPCz43'",
+       "url": "self#jumbf=c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'Cp0SJFtSneqrgZmDWdZFF0rzSxkdxlyy/dRFi/vI09wkB346QQPufnF/EUVfoXsf'",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:6904fc8d-ae97-4524-8635-740d79f430f2",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef",
+    "signature": {
+     "algorithm": "PS256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine RSA Signing CA",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919632366",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 27",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "signingCredential.ocsp.skipped",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+      },
+      {
+       "code": "timeOfSigning.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:80a4c67e-b27f-42be-a9bb-084ae84cfdef": "Trusted"
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "asset": {
+  "activeManifest": null,
+  "verdict": "NoCredentials"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": []
+ },
+ "states": {}
+}
