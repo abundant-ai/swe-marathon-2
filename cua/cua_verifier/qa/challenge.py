@@ -333,12 +333,75 @@ def _expand_shell_vars(value: str, vars_map: dict[str, str]) -> str:
     return _SHELL_VAR_RE.sub(_replace, value)
 
 
+def _iter_stage_commands(raw_text: str) -> list[str]:
+    """Return logical non-comment shell lines from ``tests/cua/cua_stage.sh``.
+
+    Skips full-line ``#`` comments before joining backslash continuations so a
+    trailing backslash inside a comment cannot swallow the following command.
+
+    Args:
+        raw_text: Raw contents of ``tests/cua/cua_stage.sh``.
+
+    Returns:
+        Non-empty logical shell lines with full-line comments omitted.
+    """
+    commands: list[str] = []
+    buf: list[str] = []
+    for raw_line in raw_text.splitlines():
+        if not buf and (not raw_line.strip() or raw_line.lstrip().startswith("#")):
+            continue
+        if raw_line.endswith("\\") and not raw_line.endswith("\\\\"):
+            buf.append(raw_line[:-1])
+        else:
+            buf.append(raw_line)
+            joined = " ".join(part.strip() for part in buf if part.strip())
+            if joined:
+                commands.append(joined)
+            buf = []
+    if buf:
+        joined = " ".join(part.strip() for part in buf if part.strip())
+        if joined:
+            commands.append(joined)
+    return commands
+
+
+def _cua_verify_run_tokens(line: str) -> list[str] | None:
+    """Return shell tokens after ``cua-verify run`` when ``line`` invokes it.
+
+    Uses ``shlex.split(..., comments=True)`` so inline ``#`` comments and
+    quoted strings mentioning ``cua-verify run`` return ``None``.
+
+    Args:
+        line: Logical shell line from ``_iter_stage_commands``.
+
+    Returns:
+        Tokens following ``cua-verify run`` on the command, or ``None`` if the
+        line does not invoke ``cua-verify run``.
+
+    Raises:
+        ValueError: ``line`` matches ``cua-verify run`` but cannot be tokenized.
+    """
+    if not re.search(r"cua-verify\s+run\b", line):
+        return None
+    tokens = shlex.split(line, comments=True)
+    for idx in range(len(tokens) - 1):
+        cmd = tokens[idx]
+        if (cmd == "cua-verify" or cmd.endswith("/cua-verify")) and tokens[
+            idx + 1
+        ] == "run":
+            return tokens[idx + 2 :]
+    return None
+
+
 def _parse_stage_shell_vars(raw_text: str, stage_container_dir: str) -> dict[str, str]:
     """Collect simple top-level scalar shell variables defined before cua-verify run."""
     vars_map: dict[str, str] = {"here": stage_container_dir}
-    for line in raw_text.splitlines():
-        if re.search(r"cua-verify\s+run\b", line):
-            break
+    for line in _iter_stage_commands(raw_text):
+        try:
+            if _cua_verify_run_tokens(line) is not None:
+                break
+        except ValueError:
+            continue
         match = _SHELL_ASSIGN_RE.match(line)
         if not match:
             continue
@@ -398,19 +461,21 @@ def task_run_config(task: Path) -> TaskRunConfig:
     )
     vars_map = _parse_stage_shell_vars(raw_text, stage_container_dir)
 
-    text = re.sub(r"\\\r?\n", " ", raw_text)
-    match = re.search(r"cua-verify\s+run\b([^\n]*)", text)
-    if not match:
+    tokens: list[str] | None = None
+    for line in _iter_stage_commands(raw_text):
+        try:
+            tokens = _cua_verify_run_tokens(line)
+        except ValueError as exc:
+            return TaskRunConfig(
+                has_stage_script=True,
+                policy_error=(
+                    f"Cannot parse production cua-verify run flags in tests/cua/cua_stage.sh: {exc}"
+                ),
+            )
+        if tokens is not None:
+            break
+    if tokens is None:
         return TaskRunConfig()
-    try:
-        tokens = shlex.split(match.group(1), comments=True)
-    except ValueError as exc:
-        return TaskRunConfig(
-            has_stage_script=True,
-            policy_error=(
-                f"Cannot parse production cua-verify run flags in tests/cua/cua_stage.sh: {exc}"
-            ),
-        )
     for idx, tok in enumerate(tokens):
         if tok in (";", "&&", "||", "|", "&", ">", ">>") or re.fullmatch(
             r"\d*>>?&?\d*", tok

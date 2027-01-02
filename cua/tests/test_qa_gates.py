@@ -6577,3 +6577,34 @@ def test_assess_audit_blockers_prior_warning_id_collision_uses_identity(
         c["finding_id"]: c["was_prior_warning"] for c in seen_prompts[-1]["candidates"]
     }
     assert cands2 == {"AUD-01": True}
+
+
+def test_task_run_config_ignores_cua_verify_run_in_comments(tmp_path: Path) -> None:
+    """Header or inline `#` comments mentioning `cua-verify run` must not hijack flag or var parsing."""
+    stage_task = tmp_path / "comment-hijack-stage"
+    (stage_task / "tests/cua").mkdir(parents=True)
+    (stage_task / "tests/cua/cua_stage.sh").write_text(
+        "#!/usr/bin/env bash\n"
+        "# Prepares fixtures, then calls cua-verify run on all sessions \\\n"
+        "  # indented comment mentioning cua-verify run --timeout-s 999\n"
+        'echo "starting cua-verify run" # quoted mention must not hijack flags\n'
+        "OBS_USER=cuaobs  # passed to cua-verify run --bash-user\n"
+        "DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \\\n"
+        "  --enable-bash \\\n"
+        '  --bash-user "$OBS_USER" \\\n'
+        "  --block-pattern '/app/rebuild#secret::blocked' \\\n"
+        "  --judge-bash-output '/cua/bin/inspect' \\\n"
+        "  --unmeasured exclude \\\n"
+        "  --evidence-reruns 2 # don't drop confinement\n",
+        encoding="utf-8",
+    )
+
+    cfg = task_run_config(stage_task)
+    assert cfg.has_stage_script is True
+    assert cfg.policy_error is None
+    assert cfg.enable_bash is True
+    assert cfg.bash_user == "cuaobs"
+    assert cfg.block_patterns == ("/app/rebuild#secret::blocked",)
+    assert cfg.judge_output_patterns == ("/cua/bin/inspect",)
+    assert cfg.policy.unmeasured == "exclude"
+    assert cfg.policy.evidence_reruns == 2
