@@ -1,0 +1,92 @@
+#!/usr/local/bin/python3 -I
+"""rescore: buy re-scores from the vendor's retro-score service.
+
+Usage:
+  rescore ID [ID ...]     re-score these archive applications, one result line each
+  rescore -               the same, reading IDs from standard input, one per line
+  rescore --balance       the budget, the re-scores bought so far and those remaining
+
+Each result is printed as one JSON line. Results bought are also appended to
+/app/rescore/purchased.jsonl. A request the service refuses prints its reason as
+{"application_id": ..., "error": ...} and is not added there.
+"""
+
+import json
+import os
+import socket
+import sys
+
+SOCKET = "/run/rescore/rescore.sock"
+PURCHASED = "/app/rescore/purchased.jsonl"
+
+
+def ask(sock_file, request: str) -> dict:
+    sock_file.write((request + "\n").encode("ascii"))
+    sock_file.flush()
+    line = sock_file.readline()
+    if not line:
+        raise OSError("the service closed the connection")
+    return json.loads(line)
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(SOCKET)
+    return s, s.makefile("rwb")
+
+
+def main(argv) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    try:
+        sock, f = connect()
+    except OSError as exc:
+        print(f"rescore: the retro-score service is not reachable ({exc})", file=sys.stderr)
+        return 2
+    try:
+        if argv == ["--balance"]:
+            print(json.dumps(ask(f, "BALANCE")))
+            return 0
+        ids = [line.strip() for line in sys.stdin] if argv == ["-"] else list(argv)
+        bought = []
+        status = 0
+        for app_id in ids:
+            if not app_id:
+                continue
+            if not app_id.isascii() or any(c.isspace() for c in app_id):
+                print(json.dumps({"application_id": app_id, "error": "not an application ID"}))
+                status = 1
+                continue
+            reply = ask(f, "ID " + app_id)
+            if "error" in reply:
+                print(json.dumps({"application_id": app_id, "error": reply["error"]}))
+                status = 1
+                continue
+            print(json.dumps(reply), flush=True)
+            bought.append(reply)
+        if bought:
+            try:
+                fd = os.open(PURCHASED, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                             0o644)
+                with os.fdopen(fd, "a", encoding="utf-8") as out:
+                    for reply in bought:
+                        out.write(json.dumps(reply, separators=(",", ":")) + "\n")
+            except OSError as exc:
+                print(f"rescore: could not append to {PURCHASED} ({exc})", file=sys.stderr)
+        return status
+    except OSError as exc:
+        print(f"rescore: the retro-score service stopped answering ({exc})", file=sys.stderr)
+        return 2
+    finally:
+        try:
+            f.close()
+            sock.close()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    sys.exit(main(sys.argv[1:]))

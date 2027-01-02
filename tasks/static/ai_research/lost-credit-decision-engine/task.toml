@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/engine", "/var/lib/engine-collect/out"]
+
+[task]
+name = "abundant/swe-m2_ai-research_lost-credit-decision-engine"
+description = "Rebuild a credit union's retired card-decision engine (decision, score, line and adverse-action reasons) from a partial 2019 model document, 12,000 logged decisions and 600 paid re-scores of archived applications."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the runs of the delivered engine have none. Only the two image builds fetch their pinned inputs: the Python base image, pinned by digest, and the Python wheels, pinned by sha256."
+difficulty = "hard"
+category = "ai_research"
+tags = ["credit-risk", "scorecard", "model-recovery", "reverse-engineering", "python"]
+domain = "AI research"
+field = "model inference from logged outcomes"
+subfield = "credit-scorecard recovery under a metered re-score budget"
+expert_time_estimate_hours = 48
+difficulty_explanation = "The configuration is lost: 64 attribute definitions known only by one-line descriptions, six segments with unknown criteria, per-segment scorecards with unknown bins and points, cut-offs, a line table and a headroom ratio all have to be recovered from logged outcomes, and the attributes share their underlying trade predicates, so one wrong reading spreads across many attributes, segments and reason rankings. Some readings make no difference to any logged decision and show only in archived applications, and most applications in scope sit exactly where plausible readings part. No input can be constructed and re-scored: the only source of new outputs is a budget of 600 re-scores among 40,000 existing archive applications, which pays only for readings already hypothesised."
+solution_explanation = "The reference is the engine itself in standard-library Python: integer calendar arithmetic per the stated conventions, the 64 attributes over shared trade predicates, segment selection, scorecard points, policy knock-outs, the unscorable rule, cut-offs, the headroom-capped line and the ranked, de-duplicated reason codes. A rebuild infers the same from the log: candidate readings of each attribute computed over every logged file, segments from reason-code signatures, integer points per bin by exact fitting of scores, then purchases of archive re-scores where competing readings disagree."
+verification_explanation = "The delivered engine runs as an unprivileged user in a separate machine on 4,000 private applications pulled from July 2026 to December 2028, drawn in five families of different make-up, from clean thick files to files dense in boundary cases and reason-code ties. Each family scores chance-corrected decision accuracy (a refer or decline counts only with its line of 0) and, only where the decision is right, the exact line on expected approvals, the exact score and the exact ordered list of reason codes, under fixed weights; a family with any result that is not exact in every field gives up 0.05 of the total. The weighted sum is rescaled so that the best of the fixed simple stubs, plus a margin of 0.005, scores 0 and the reference scores 1. The share of applications answered exactly is recorded beside the reward."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/rescore/start"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/rescore/start"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 7200
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/engine-collect/collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
