@@ -1,0 +1,6 @@
+# Private material for this task, not committed: the private worlds and their plan (tests/private/,
+# written by the private world generator) and the reference seal (solution/reference-seal), both
+# kept outside this repository, and the packaged folder that scripts/package.py writes (bundle/).
+tests/private/
+solution/reference-seal
+bundle/

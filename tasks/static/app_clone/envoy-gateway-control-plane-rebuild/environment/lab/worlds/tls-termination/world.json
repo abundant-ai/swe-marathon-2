@@ -1,0 +1,20 @@
+{
+ "name": "tls-termination",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "https",
+   "port": 8443,
+   "host": "secure.yard.mbf.internal",
+   "path": "/",
+   "sni": "secure.yard.mbf.internal"
+  }
+ ]
+}

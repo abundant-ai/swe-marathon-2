@@ -1,0 +1,38 @@
+{
+ "name": "header-authorization",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "headers": [
+    [
+     "x-badge",
+     "crew"
+    ]
+   ]
+  },
+  {
+   "id": "r2",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "headers": [
+    [
+     "x-badge",
+     "guest"
+    ]
+   ]
+  }
+ ]
+}

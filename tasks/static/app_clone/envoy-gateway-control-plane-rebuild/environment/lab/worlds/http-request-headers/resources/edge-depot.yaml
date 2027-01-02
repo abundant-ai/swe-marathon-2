@@ -1,0 +1,14 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: depot-gw
+  namespace: edge-depot
+spec:
+  gatewayClassName: depot
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 8888
+    allowedRoutes:
+      namespaces:
+        from: All

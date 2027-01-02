@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs as root as the work begins and makes sure the vendor sandbox service is up.
+/usr/local/lib/refgate/refgate.py start
+exit 0

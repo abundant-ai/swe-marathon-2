@@ -1,0 +1,33 @@
+{
+ "name": "http-request-headers",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "headers": [
+    [
+     "x-depot",
+     "old"
+    ],
+    [
+     "x-trace",
+     "a"
+    ],
+    [
+     "x-internal",
+     "1"
+    ]
+   ]
+  }
+ ]
+}

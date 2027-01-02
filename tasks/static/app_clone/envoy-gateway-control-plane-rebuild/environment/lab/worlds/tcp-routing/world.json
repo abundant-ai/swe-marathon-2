@@ -1,0 +1,19 @@
+{
+ "name": "tcp-routing",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "tcp",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "tcp",
+   "port": 9090,
+   "host": "",
+   "path": ""
+  }
+ ]
+}

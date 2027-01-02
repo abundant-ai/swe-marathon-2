@@ -1,0 +1,42 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: backend-1
+  namespace: team-yard
+spec:
+  endpoints:
+  - ip:
+      address: 127.0.0.1
+      port: 3001
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: yard-route
+  namespace: team-yard
+spec:
+  parentRefs:
+  - name: depot-gw
+    namespace: edge-depot
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    filters:
+    - type: ResponseHeaderModifier
+      responseHeaderModifier:
+        set:
+        - name: cache-control
+          value: no-store
+        add:
+        - name: x-served-by
+          value: yard
+        remove:
+        - content-type
+    backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: backend-1
+  hostnames:
+  - www.yard.mbf.internal

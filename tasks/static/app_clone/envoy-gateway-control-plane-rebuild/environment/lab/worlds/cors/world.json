@@ -1,0 +1,43 @@
+{
+ "name": "cors",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "method": "OPTIONS",
+   "headers": [
+    [
+     "origin",
+     "https://ops.yard.mbf.internal"
+    ],
+    [
+     "access-control-request-method",
+     "GET"
+    ]
+   ]
+  },
+  {
+   "id": "r2",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "headers": [
+    [
+     "origin",
+     "https://elsewhere.mbf.internal"
+    ]
+   ]
+  }
+ ]
+}
