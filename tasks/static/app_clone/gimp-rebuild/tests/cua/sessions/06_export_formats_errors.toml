@@ -1,0 +1,94 @@
+[cua]
+max_turns = 140
+
+[[criterion]]
+id = "multi_format_export"
+weight = 1.0
+type = "rubric"
+description = '''
+Exporting an RGBA image through GUI dialogs to JPEG, TIFF, and lossless WebP formats.
+
+All of these must hold on `badge.png`:
+(1) File > Export As... `export_q.jpg` opens the JPEG export options dialog; setting Quality to
+`{P:jpeg_quality}` and clicking Export produces a valid JPEG matching the reference in
+`/cua/bin/inspect imgdiff /cua/sub/export_q.jpg /cua/ref/export_q.jpg lossy` (`match: true`), and
+exporting a second JPEG `export_qlow.jpg` at Quality `25` matches `/cua/bin/inspect imgdiff
+/cua/sub/export_qlow.jpg /cua/ref/export_qlow.jpg lossy` (`match: true`) while genuinely increasing
+JPEG quantization strength and reducing file size in `/cua/bin/inspect jpegq /cua/sub/export_q.jpg
+/cua/sub/export_qlow.jpg /cua/ref/export_q.jpg /cua/ref/export_qlow.jpg` (`match: true`);
+(2) File > Export As... `export.tif` (leaving Compression at `None`, the fresh default) produces a
+valid uncompressed RGBA TIFF (compression tag 1) preserving alpha transparency matching the
+reference in `/cua/bin/inspect imgdiff /cua/sub/export.tif /cua/ref/export.tif strict tiff_comp=1`
+(`match: true`);
+(3) File > Export As... `export.webp` with Lossless checked produces a valid lossless RGBA WebP
+preserving alpha transparency matching the reference in `/cua/bin/inspect imgdiff
+/cua/sub/export.webp /cua/ref/export.webp strict` (`match: true`).
+
+Steps, the same in both programs:
+Start both on `badge.png` (keep embedded profile and close Welcome if shown); File > Export As...
+`export_q.jpg`, set Quality to `{P:jpeg_quality}`, screenshot both JPEG export dialogs, click
+Export; File > Export As... `export_qlow.jpg`, set Quality to `25`, click Export; File > Export
+As... `export.tif`, leave Compression at `None` (fresh default), click Export; File > Export As...
+`export.webp`, check Lossless, click Export; inspect all exports with `/cua/bin/inspect imgdiff
+/cua/sub/export_q.jpg /cua/ref/export_q.jpg lossy`, `/cua/bin/inspect imgdiff
+/cua/sub/export_qlow.jpg /cua/ref/export_qlow.jpg lossy`, `/cua/bin/inspect jpegq
+/cua/sub/export_q.jpg /cua/sub/export_qlow.jpg /cua/ref/export_q.jpg /cua/ref/export_qlow.jpg`,
+`/cua/bin/inspect imgdiff /cua/sub/export.tif /cua/ref/export.tif strict tiff_comp=1`, and
+`/cua/bin/inspect imgdiff /cua/sub/export.webp /cua/ref/export.webp strict`.
+'''
+levels = [
+  '''
+No higher level applies: two or more formats fail, fail `imgdiff`/`jpegq`, ignore TIFF compression
+None, or drop alpha on TIFF/WebP.
+''',
+  '''
+Only this case (strictly below full credit): two of the three formats pass all required checks
+cleanly and exactly one format fails, ignores a dialog control, or drops alpha.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, with all `imgdiff`
+and `jpegq` checks reporting `match: true`.
+''',
+]
+
+[[criterion]]
+id = "undo_redo_and_corrupt_error"
+weight = 1.0
+type = "rubric"
+description = '''
+Undo/Redo history restores exact prior state, and opening a corrupt file displays a clear UI error
+dialog without crashing or losing responsiveness.
+
+All of these must hold:
+(1) On `badge.png`, applying Edit > Fill with FG Color fills the canvas visibly, pressing `Ctrl+Z`
+(Edit > Undo) restores the original `badge.png` canvas completely, and pressing `Ctrl+Y` (Edit >
+Redo) reapplies the fill cleanly in both programs;
+(2) Opening `corrupt.png` via File > Open... shows a clear visible UI error message/dialog and keeps
+the application running cleanly without crashing or exiting;
+(3) After dismissing the error dialog and file chooser, pressing `Ctrl+Y` (Edit > Redo) reapplies
+the fill cleanly, proving the editor stayed alive, responsive, and retained its document history.
+
+Steps, the same in both programs:
+With `badge.png` open, run Edit > Fill with FG Color and screenshot both; press `Ctrl+Z` (Undo) and
+screenshot both showing `badge.png` restored; press `Ctrl+Y` (Redo) and screenshot both showing the
+fill reapplied; press `Ctrl+Z` again so `badge.png` is visible; choose File > Open..., select
+`corrupt.png`, click Open, and screenshot both showing the visible error dialog; dismiss the error
+dialog and close the file chooser, then press `Ctrl+Y` (Redo) and screenshot both showing the fill
+reapplied cleanly on the still-responsive editor.
+'''
+levels = [
+  '''
+No higher level applies: Fill, Undo, or Redo fails to update/restore the canvas, or opening
+`corrupt.png` crashes/hangs the submission, silently fails without a visible UI error dialog, or
+leaves the editor unresponsive after dismissing the error.
+''',
+  '''
+Only this case (strictly below full credit): Fill, Undo, and Redo work cleanly and opening
+`corrupt.png` shows a visible UI error without crashing, but after dismissing the error dialog the
+prior undo history is lost even though the editor remains alive and responsive.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, including a clear
+visible UI error dialog and post-error responsiveness verified by `Ctrl+Y` Redo.
+''',
+]
