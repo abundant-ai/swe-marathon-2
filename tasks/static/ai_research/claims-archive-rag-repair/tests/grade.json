@@ -1,0 +1,11 @@
+{
+ "served_root": "/srv/next",
+ "next": {
+  "archive": "/srv/next/archive",
+  "questions": ["/srv/next/requests/questions_1.jsonl", "/srv/next/requests/questions_2.jsonl"],
+  "tables": "/srv/next/requests/table_requests.jsonl",
+  "gold": "/tests/private/gold.jsonl",
+  "checks": "/tests/private/table_checks.jsonl",
+  "walls": {"ingest": 600, "ask": 180, "table": 180}
+ }
+}

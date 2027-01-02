@@ -1,0 +1,7 @@
+ARC-1230  Citations point at a whole PDF
+Raised by: Claims audit
+Priority: P3
+
+Every citation the archive gives is just the document. On a forty-page loss report that is no help:
+we need the page and the place on the page where the figure is printed, so a reviewer can check it
+in seconds.

@@ -1,0 +1,8 @@
+ARC-1207  Visual search took the GPU down again
+Raised by: Platform operations
+Priority: P1
+
+Turned visual search back on in Q3. Ingest died with CUDA out of memory on the first batch
+of scanned inspection forms, and when it did get through a smaller archive the index directory was
+several times larger than our disk allowance per page. Switched visual search off again in
+config.toml. We still want it: adjusters say the chart questions never work.

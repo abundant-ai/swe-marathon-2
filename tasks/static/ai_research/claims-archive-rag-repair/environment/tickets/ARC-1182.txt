@@ -1,0 +1,8 @@
+ARC-1182  Table export mangles merged cells
+Raised by: Finance reporting (Midlands)
+Priority: P2
+
+When I export the region-by-cause table from a quarterly loss report, the quarter headings that sit
+over two columns come out as one narrow cell and everything to the right slides one column left.
+The region names that cover several rows only appear on the first row, so after sorting in the
+spreadsheet the rows lose their region. We re-key these tables by hand every quarter.
