@@ -1,0 +1,75 @@
+# The shipped tree's cue-word hits (file, cue, count), all upstream's own words, scanned in the agent image as dev (fix round 3, 2026-11-28). gate_checks.tree_cues() fails on anything beyond it.
+AVAR2-INSTANCING.md	evaluat	2
+AVAR2-INSTANCING.md	hidden	8
+CMakeLists.txt	hidden	8
+NEWS	benchmark	8
+NEWS	evaluat	1
+NEWS	grade	1
+NEWS	test case	1
+docs/depend-for-closure.md	reference implementation	3
+docs/features.dot	golden	4
+docs/repacker.md	test cases	1
+docs/subset-preprocessing.md	benchmark	1
+docs/subset-preprocessing.md	identical to	1
+meson.build	hidden	1
+src/OT/Layout/GPOS/MarkLigPosFormat1.hh	identical to	1
+src/OT/Var/VARC/VARC.cc	evaluat	1
+src/OT/name/name.hh	score	3
+src/hb-buffer.cc	identical to	1
+src/hb-coretext.cc	sandbox	1
+src/hb-depend.cc	hidden	1
+src/hb-draw.cc	evaluat	1
+src/hb-font.cc	grade	1
+src/hb-font.cc	grading	1
+src/hb-gpu-paint-fragment-glsl.hh	evaluat	1
+src/hb-gpu-paint-fragment.glsl	evaluat	1
+src/hb-gpu-paint.cc	evaluat	1
+src/hb-open-type.hh	reference implementation	1
+src/hb-ot-layout-common.hh	evaluat	39
+src/hb-ot-layout-gsubgpos.hh	hidden	5
+src/hb-ot-layout.hh	hidden	9
+src/hb-ot-shape-fallback.cc	hidden	2
+src/hb-ot-shaper-arabic.cc	test case	1
+src/hb-ot-shaper-indic.cc	test case	7
+src/hb-ot-var-avar-table.hh	evaluat	4
+src/hb-ot-var-avar-table.hh	hidden	1
+src/hb-ot-var-fvar-table.hh	hidden	6
+src/hb-ot-var.h	hidden	3
+src/hb-raster-paint.cc	evaluat	9
+src/hb-subset-cff2-to-cff1.hh	evaluat	1
+src/hb-subset-cff2.cc	evaluat	2
+src/hb-subset-instancer-solver.cc	evaluat	1
+src/hb-subset-plan-var.cc	evaluat	4
+src/hb-subset-plan-var.cc	hidden	4
+src/hb.hh	hidden	1
+src/wasm/graphite/Makefile	hidden	1
+src/wasm/sample/c/Makefile	hidden	1
+test/api/test-ot-depend.c	test case	1
+test/api/test-ot-depend.c	test cases	3
+test/api/test-paint.c	expected output	2
+test/api/test-subset-avar2.c	evaluat	1
+test/api/test-subset-avar2.c	hidden	4
+test/api/test-subset.c	testcase	1
+test/fuzzing/hb-depend-closure-parity.cc	test case	1
+test/shape/README.md	test case	1
+test/shape/data/text-rendering-tests/fonts/Selawik-README.md	test case	2
+test/shape/data/text-rendering-tests/update.py	testcases	2
+test/shape/hb_test_tools.py	score	1
+test/subset/generate-expected-outputs.py	expected output	1
+test/subset/run-repack-tests.py	test case	1
+test/vector/record-test.sh	expected output	1
+test/vector/run-tests.py	expected output	1
+util/ansi-print.hh	score	11
+util/font-options.hh	grade	2
+util/font-options.hh	hidden	2
+util/gpu-output.hh	benchmark	1
+util/gpu/demo-view.cc	monitor	7
+util/gpu/web/dom.html	hidden	1
+util/gpu/web/shell.html	hidden	6
+util/hb-fc.cc	hidden	1
+util/hb-info.cc	hidden	6
+util/hb-subset.cc	hidden	20
+util/output-options.hh	hidden	1
+util/shape-options.hh	hidden	2
+util/shape-output.hh	benchmark	1
+util/view-options.hh	hidden	4
