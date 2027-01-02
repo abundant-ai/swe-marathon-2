@@ -1,0 +1,8 @@
+agents:
+  - name: codex
+    model_name: openai/gpt-6.2-sol
+    n_trials: 2
+  - name: claude-code
+    model_name: relace/deepseek-v4.1-flash
+    n_trials: 2
+max_trial_attempts: 1

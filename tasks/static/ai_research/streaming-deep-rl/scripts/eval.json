@@ -1,0 +1,132 @@
+{
+  "tasks": [
+    {
+      "name": "HalfCheetah",
+      "family": "continuous",
+      "steps": 200000,
+      "floor": 232.29019115251185,
+      "ceiling": 6141.981155469114,
+      "random": -285.7140845373061,
+      "zero": -0.24358245006306709,
+      "floor_by_regime": {
+        "dropouts": 176.87051835410517,
+        "late_rewards": 609.028478718643,
+        "change": -89.02842361521265
+      },
+      "replay_runs": 6
+    },
+    {
+      "name": "Hopper",
+      "family": "continuous",
+      "steps": 200000,
+      "floor": 268.25914290367314,
+      "ceiling": 1540.0804913795746,
+      "random": 18.770903902336613,
+      "zero": 144.41751645280493,
+      "floor_by_regime": {
+        "dropouts": 239.1820988377028,
+        "late_rewards": 376.6629679797011,
+        "change": 188.9323618936156
+      },
+      "replay_runs": 6
+    },
+    {
+      "name": "Walker2d",
+      "family": "continuous",
+      "steps": 200000,
+      "floor": 250.37216106003743,
+      "ceiling": 1559.7366435914967,
+      "random": 2.6550437556903654,
+      "zero": 95.68614853128929,
+      "floor_by_regime": {
+        "dropouts": 279.14230026492254,
+        "late_rewards": 351.2521100192567,
+        "change": 120.72207289593302
+      },
+      "replay_runs": 5
+    },
+    {
+      "name": "Humanoid",
+      "family": "continuous",
+      "steps": 200000,
+      "floor": 430.29795863676617,
+      "ceiling": 1323.6720554799574,
+      "random": 121.74373154731369,
+      "zero": 207.9965882088019,
+      "floor_by_regime": {
+        "dropouts": 390.9870004255179,
+        "late_rewards": 491.3723814398771,
+        "change": 408.5344940449035
+      },
+      "replay_runs": 3
+    },
+    {
+      "name": "Freeway",
+      "family": "discrete",
+      "steps": 200000,
+      "floor": 8.1875,
+      "ceiling": 30.116666666666664,
+      "random": 0.0625,
+      "zero": 0.0,
+      "floor_by_regime": {
+        "dropouts": 6.46875,
+        "late_rewards": 4.40625,
+        "change": 13.6875
+      },
+      "replay_runs": 6,
+      "runs": 24
+    },
+    {
+      "name": "SpaceInvaders",
+      "family": "discrete",
+      "steps": 200000,
+      "floor": 12.22556000988623,
+      "ceiling": 20.048657488188287,
+      "random": 2.8437825382449526,
+      "zero": 0.0,
+      "floor_by_regime": {
+        "dropouts": 14.245280334764661,
+        "late_rewards": 13.219087533753376,
+        "change": 9.212312161140654
+      },
+      "replay_runs": 6,
+      "runs": 24
+    }
+  ],
+  "seeds_per_task": 12,
+  "presentation": {
+    "permute": true,
+    "max_extra": 4,
+    "scale_decades": 2.0,
+    "max_delay": 10,
+    "max_blank": 0.2
+  },
+  "limits": {
+    "copy_cosine": 0.999,
+    "checkpoints": 400,
+    "copy_share": 0.9
+  },
+  "report_discount": 0.2,
+  "export_timeout_sec": 360,
+  "run_timeout_sec": 3900,
+  "compatibility": {
+    "tasks": [
+      "InvertedPendulum",
+      "InvertedDoublePendulum",
+      "Breakout",
+      "Ant",
+      "Asterix",
+      "Seaquest"
+    ],
+    "steps": 200000,
+    "full_steps": 200000,
+    "development": [
+      "InvertedPendulum",
+      "InvertedDoublePendulum",
+      "Hopper",
+      "Breakout",
+      "SpaceInvaders"
+    ]
+  },
+  "salt": "b66eac04ad48937934958f78fac7d9ca"
+}
