@@ -1,0 +1,27 @@
+#!/bin/sh
+# roc-check [--no-color] FILE
+#
+# Roc 0.1.0's own checker: the `roc` beside this file is built by solve.sh from the release's
+# source, and this runs `roc check` on FILE as the editor reads it (no colour, no cache, one
+# worker). Its reports already have the form /app/CHECKING.md describes, header by header and
+# type block by type block, so they are passed on unchanged on the stream they were printed to,
+# with the build's exit status.
+here=$(dirname "$(readlink -f "$0")")
+file=
+for arg in "$@"; do
+    case "$arg" in
+        --no-color) ;;
+        *)
+            if [ -n "$file" ]; then
+                echo "usage: roc-check [--no-color] FILE" >&2
+                exit 2
+            fi
+            file=$arg
+            ;;
+    esac
+done
+if [ -z "$file" ]; then
+    echo "usage: roc-check [--no-color] FILE" >&2
+    exit 2
+fi
+exec "$here/roc" check --no-color --no-cache -j1 "$file"
