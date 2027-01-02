@@ -1,0 +1,7 @@
+Ticket CS-2219
+From: platform operations
+Subject: nightly update overruns
+
+The nightly update has started running past the morning. Last night's feed was a few hundred
+changes and it took longer than building the index from the full export would have. It seems to
+slow down most on nights with a lot of deletions.

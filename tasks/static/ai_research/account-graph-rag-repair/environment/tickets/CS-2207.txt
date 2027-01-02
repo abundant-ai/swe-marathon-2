@@ -1,0 +1,8 @@
+Ticket CS-2207
+From: escalations desk
+Subject: same customer three times in the console
+
+Searching for one of our biggest customers gives three different customers, each with a
+different contract list. Sales tells me it is one company with three CRM records (one typed by
+the Leeds office, one with the registration number written with spaces, one under their trading
+name). The graph explorer shows three separate customers too.

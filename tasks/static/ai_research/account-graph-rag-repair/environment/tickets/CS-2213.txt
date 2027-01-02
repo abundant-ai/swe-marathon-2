@@ -1,0 +1,6 @@
+Ticket CS-2213
+From: customer success, north region
+Subject: churned customer still has a contract
+
+The contract was deleted in the CRM export last week when the customer left, but the console
+still lists it under them and still answers its SLA tier. It also turns up in the explorer.
