@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "required": ["subject", "priority"],
+  "properties": {
+    "subject": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80
+    },
+    "priority": {
+      "enum": ["low", "normal", "high", "urgent"]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 5
+    },
+    "customer": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "plan": {
+          "enum": ["free", "pro"]
+        }
+      },
+      "required": ["email"]
+    }
+  }
+}

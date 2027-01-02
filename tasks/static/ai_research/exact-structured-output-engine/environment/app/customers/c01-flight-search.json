@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from", "to", "date"],
+  "properties": {
+    "from": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "to": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "passengers": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9
+    },
+    "cabin": {
+      "enum": ["economy", "premium", "business", "first"]
+    }
+  }
+}

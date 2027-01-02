@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "required": ["code", "percent_off", "max_uses"],
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z]{4}$",
+      "minLength": 5
+    },
+    "percent_off": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 90
+    },
+    "max_uses": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

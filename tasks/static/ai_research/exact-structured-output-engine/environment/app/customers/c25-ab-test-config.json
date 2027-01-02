@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "required": ["name", "variants"],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["id", "weight"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "start": {
+      "type": "string",
+      "format": "date"
+    }
+  },
+  "$defs": {
+    "unused": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "required": ["type", "name", "value"],
+  "properties": {
+    "type": {
+      "enum": ["A", "AAAA", "CNAME"]
+    },
+    "name": {
+      "type": "string"
+    },
+    "ttl": {
+      "type": "integer",
+      "minimum": 60
+    }
+  },
+  "if": {
+    "properties": {
+      "type": {
+        "const": "A"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "value": {
+        "type": "string",
+        "format": "ipv4"
+      }
+    }
+  },
+  "else": {
+    "if": {
+      "properties": {
+        "type": {
+          "const": "AAAA"
+        }
+      }
+    },
+    "then": {
+      "properties": {
+        "value": {
+          "type": "string",
+          "format": "ipv6"
+        }
+      }
+    },
+    "else": {
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "\\.$"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$id": "https://schemas.local/errors/v2/error.json",
+  "$defs": {
+    "code": {
+      "$id": "codes.json",
+      "enum": ["E_AUTH", "E_LIMIT", "E_INPUT", "E_INTERNAL"]
+    }
+  },
+  "type": "object",
+  "required": ["code", "message"],
+  "properties": {
+    "code": {
+      "$ref": "codes.json"
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "retry_after": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
