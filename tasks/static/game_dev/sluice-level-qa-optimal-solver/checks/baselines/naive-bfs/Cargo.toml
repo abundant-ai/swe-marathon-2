@@ -1,0 +1,17 @@
+[package]
+name = "naive-bfs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "naive-bfs"
+path = "src/main.rs"
+
+[dependencies]
+sluice-sim = { path = "../../../tests/runner/sim" }
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"

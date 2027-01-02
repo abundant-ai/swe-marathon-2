@@ -1,0 +1,16 @@
+sluice 1
+name mill-race-03
+size 9 7
+board
+#########
+#..x....#
+#.::::..#
+#.......#
+#..~~...#
+#...x...#
+#########
+player 6 3
+crate 6 2
+crate 2 3
+feature tail-race water 3 4 4 4
+end

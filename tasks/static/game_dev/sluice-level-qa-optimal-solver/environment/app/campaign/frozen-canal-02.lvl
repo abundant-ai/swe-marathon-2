@@ -1,0 +1,15 @@
+sluice 1
+name frozen-canal-02
+size 11 7
+board
+###########
+#....#....#
+#....::::x#
+#....#....#
+#....#.x..#
+#.........#
+###########
+player 3 3
+crate 2 2
+crate 2 4
+end

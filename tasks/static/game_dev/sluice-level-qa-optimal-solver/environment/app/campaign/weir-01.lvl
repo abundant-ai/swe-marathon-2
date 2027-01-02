@@ -1,0 +1,17 @@
+sluice 1
+name weir-01
+size 10 7
+board
+##########
+#........#
+#....:::x#
+#....~...#
+#........#
+#..x.....#
+##########
+player 2 3
+crate 2 2
+crate 3 2
+crate 6 4
+feature weir-pool water 5 3
+end

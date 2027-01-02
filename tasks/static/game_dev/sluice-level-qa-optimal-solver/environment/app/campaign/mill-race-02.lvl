@@ -1,0 +1,15 @@
+sluice 1
+name mill-race-02
+size 10 7
+board
+##########
+#........#
+#....::::#
+#........#
+#.....x..#
+###x######
+##########
+player 1 3
+crate 2 2
+crate 7 3
+end

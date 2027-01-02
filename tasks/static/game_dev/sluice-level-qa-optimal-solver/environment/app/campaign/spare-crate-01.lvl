@@ -1,0 +1,15 @@
+sluice 1
+name spare-crate-01
+size 9 6
+board
+#########
+#.......#
+#.....x.#
+#.......#
+#.....x.#
+#########
+player 2 3
+crate 2 2
+crate 3 2
+crate 4 2
+end
