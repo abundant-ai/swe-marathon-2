@@ -1,0 +1,326 @@
+{
+ "injuries": [
+  {
+   "id": 1,
+   "player_id": 7,
+   "since_on": "2024-03-04",
+   "until_on": "2024-09-04"
+  },
+  {
+   "id": 2,
+   "player_id": 1,
+   "since_on": "2024-09-11",
+   "until_on": "2025-02-12"
+  },
+  {
+   "id": 3,
+   "player_id": 11,
+   "since_on": "2026-03-03",
+   "until_on": "2026-08-02"
+  },
+  {
+   "id": 4,
+   "player_id": 12,
+   "since_on": "2024-03-07",
+   "until_on": "2024-04-28"
+  },
+  {
+   "id": 6,
+   "player_id": 9,
+   "since_on": "2025-11-05",
+   "until_on": "2026-06-25"
+  },
+  {
+   "id": 9,
+   "player_id": 11,
+   "since_on": "2025-09-23",
+   "until_on": "2025-09-28"
+  },
+  {
+   "id": 10,
+   "player_id": 2,
+   "since_on": "2025-05-10",
+   "until_on": "2026-02-19"
+  }
+ ],
+ "matches": [
+  {
+   "away_goals": 11,
+   "home_goals": 5,
+   "home_team_id": 109,
+   "id": 10,
+   "played_on": "2025-11-08",
+   "venue_id": 21
+  },
+  {
+   "away_goals": 15,
+   "home_goals": 12,
+   "home_team_id": 110,
+   "id": 13,
+   "played_on": "2025-03-01",
+   "venue_id": 24
+  },
+  {
+   "away_goals": 10,
+   "home_goals": 9,
+   "home_team_id": 109,
+   "id": 14,
+   "played_on": "2025-06-24",
+   "venue_id": 22
+  },
+  {
+   "away_goals": 11,
+   "home_goals": 6,
+   "home_team_id": 109,
+   "id": 15,
+   "played_on": "2025-05-26",
+   "venue_id": 22
+  },
+  {
+   "away_goals": 8,
+   "home_goals": 8,
+   "home_team_id": 109,
+   "id": 16,
+   "played_on": "2026-10-07",
+   "venue_id": 24
+  },
+  {
+   "away_goals": 13,
+   "home_goals": 14,
+   "home_team_id": 106,
+   "id": 17,
+   "played_on": "2026-06-18",
+   "venue_id": 10
+  },
+  {
+   "away_goals": 13,
+   "home_goals": 15,
+   "home_team_id": 110,
+   "id": 18,
+   "played_on": "2024-11-25",
+   "venue_id": 20
+  }
+ ],
+ "players": [
+  {
+   "id": 1,
+   "line_role": "mid",
+   "name": "Wen",
+   "salary": "880518.51",
+   "shirt": 82,
+   "team_id": 113
+  },
+  {
+   "id": 2,
+   "line_role": "def",
+   "name": "Pia",
+   "salary": "472748.00",
+   "shirt": 55,
+   "team_id": 102
+  },
+  {
+   "id": 3,
+   "line_role": "gk",
+   "name": null,
+   "salary": "91279.00",
+   "shirt": 87,
+   "team_id": 114
+  },
+  {
+   "id": 4,
+   "line_role": "mid",
+   "name": "Cai",
+   "salary": "507381.00",
+   "shirt": 76,
+   "team_id": 100
+  },
+  {
+   "id": 5,
+   "line_role": "gk",
+   "name": "Ben",
+   "salary": "580329.00",
+   "shirt": 10,
+   "team_id": null
+  },
+  {
+   "id": 7,
+   "line_role": "mid",
+   "name": null,
+   "salary": "264070.49",
+   "shirt": 19,
+   "team_id": 104
+  },
+  {
+   "id": 8,
+   "line_role": "gk",
+   "name": "Tia",
+   "salary": "774556.85",
+   "shirt": 87,
+   "team_id": 106
+  },
+  {
+   "id": 9,
+   "line_role": "fwd",
+   "name": "Vic",
+   "salary": "540795.00",
+   "shirt": 55,
+   "team_id": 106
+  },
+  {
+   "id": 11,
+   "line_role": "def",
+   "name": "Uma",
+   "salary": "758118.13",
+   "shirt": 73,
+   "team_id": 106
+  },
+  {
+   "id": 12,
+   "line_role": "gk",
+   "name": "Eli",
+   "salary": "146270.00",
+   "shirt": 33,
+   "team_id": 110
+  },
+  {
+   "id": 15,
+   "line_role": "def",
+   "name": "Ana",
+   "salary": "765016.55",
+   "shirt": 19,
+   "team_id": 100
+  }
+ ],
+ "teams": [
+  {
+   "code": "TM-612",
+   "founded_on": "1944-05-09",
+   "home_id": 13,
+   "id": 100,
+   "name": "amber"
+  },
+  {
+   "code": "TM-989",
+   "founded_on": "1951-02-21",
+   "home_id": 10,
+   "id": 102,
+   "name": "echo"
+  },
+  {
+   "code": "TM-261",
+   "founded_on": "1941-01-11",
+   "home_id": 22,
+   "id": 104,
+   "name": "pearl"
+  },
+  {
+   "code": "TM-244",
+   "founded_on": "1909-12-17",
+   "home_id": null,
+   "id": 106,
+   "name": "omega"
+  },
+  {
+   "code": "TM-410",
+   "founded_on": "1922-09-14",
+   "home_id": 17,
+   "id": 109,
+   "name": "lima"
+  },
+  {
+   "code": "TM-153",
+   "founded_on": "1901-09-17",
+   "home_id": 14,
+   "id": 110,
+   "name": "onyx"
+  },
+  {
+   "code": "TM-128",
+   "founded_on": "1932-12-10",
+   "home_id": 11,
+   "id": 113,
+   "name": "alpha"
+  },
+  {
+   "code": "TM-841",
+   "founded_on": "1905-03-10",
+   "home_id": 10,
+   "id": 114,
+   "name": "bravo"
+  }
+ ],
+ "venues": [
+  {
+   "capacity": 36060,
+   "id": 10,
+   "indoor": false,
+   "name": null
+  },
+  {
+   "capacity": 81010,
+   "id": 11,
+   "indoor": true,
+   "name": "Elm"
+  },
+  {
+   "capacity": 5199,
+   "id": 12,
+   "indoor": false,
+   "name": null
+  },
+  {
+   "capacity": 45050,
+   "id": 13,
+   "indoor": true,
+   "name": "Fern"
+  },
+  {
+   "capacity": 100,
+   "id": 14,
+   "indoor": true,
+   "name": "Glen"
+  },
+  {
+   "capacity": 54040,
+   "id": 15,
+   "indoor": false,
+   "name": "Fern"
+  },
+  {
+   "capacity": 76281,
+   "id": 17,
+   "indoor": true,
+   "name": "Oak"
+  },
+  {
+   "capacity": 26679,
+   "id": 20,
+   "indoor": true,
+   "name": "Cedar"
+  },
+  {
+   "capacity": 30533,
+   "id": 21,
+   "indoor": false,
+   "name": "Quay"
+  },
+  {
+   "capacity": 63030,
+   "id": 22,
+   "indoor": false,
+   "name": "Moor"
+  },
+  {
+   "capacity": null,
+   "id": 23,
+   "indoor": false,
+   "name": "Quay"
+  },
+  {
+   "capacity": 27070,
+   "id": 24,
+   "indoor": true,
+   "name": "Pine"
+  }
+ ]
+}

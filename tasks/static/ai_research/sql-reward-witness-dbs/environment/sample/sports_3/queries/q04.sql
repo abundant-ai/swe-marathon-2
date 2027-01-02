@@ -1,0 +1,1 @@
+SELECT q.c1, q.c2, q.c3 FROM (SELECT id, CASE WHEN away_goals > 13 THEN 'high' WHEN away_goals IS NULL THEN 'none' ELSE 'low' END, COALESCE(away_goals, 11) FROM matches) AS q(c1, c2, c3) WHERE q.c1 > 14

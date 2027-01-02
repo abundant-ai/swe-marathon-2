@@ -1,0 +1,1 @@
+SELECT q.c1, q.c2 FROM (SELECT e.id, t.hired_on FROM enrollments e JOIN courses c ON e.course_id = c.id JOIN teachers t ON c.teacher_id = t.id WHERE c.starts_on > DATE '2025-10-30') AS q(c1, c2) WHERE q.c2 >= DATE '2006-12-03'

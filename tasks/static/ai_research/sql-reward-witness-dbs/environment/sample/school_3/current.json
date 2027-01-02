@@ -1,0 +1,402 @@
+{
+ "absences": [
+  {
+   "absent_on": "2025-08-24",
+   "excused": true,
+   "id": 1,
+   "student_id": 9
+  },
+  {
+   "absent_on": "2026-04-30",
+   "excused": false,
+   "id": 2,
+   "student_id": 9
+  },
+  {
+   "absent_on": "2026-05-13",
+   "excused": true,
+   "id": 4,
+   "student_id": 13
+  },
+  {
+   "absent_on": "2026-09-01",
+   "excused": true,
+   "id": 5,
+   "student_id": 2
+  },
+  {
+   "absent_on": "2026-12-16",
+   "excused": true,
+   "id": 6,
+   "student_id": 8
+  },
+  {
+   "absent_on": "2025-06-01",
+   "excused": true,
+   "id": 7,
+   "student_id": 16
+  },
+  {
+   "absent_on": "2025-05-23",
+   "excused": false,
+   "id": 8,
+   "student_id": 3
+  },
+  {
+   "absent_on": "2026-07-16",
+   "excused": true,
+   "id": 9,
+   "student_id": 8
+  },
+  {
+   "absent_on": "2026-12-26",
+   "excused": true,
+   "id": 10,
+   "student_id": 1
+  },
+  {
+   "absent_on": "2026-12-17",
+   "excused": true,
+   "id": 12,
+   "student_id": 8
+  },
+  {
+   "absent_on": "2026-07-13",
+   "excused": false,
+   "id": 13,
+   "student_id": 15
+  },
+  {
+   "absent_on": "2026-12-01",
+   "excused": true,
+   "id": 14,
+   "student_id": 17
+  }
+ ],
+ "courses": [
+  {
+   "credits": 2,
+   "id": 100,
+   "room_id": 23,
+   "starts_on": "2026-01-05",
+   "teacher_id": 7,
+   "title": "sigma"
+  },
+  {
+   "credits": 1,
+   "id": 103,
+   "room_id": 20,
+   "starts_on": "2025-11-15",
+   "teacher_id": 1,
+   "title": "sigma"
+  },
+  {
+   "credits": 6,
+   "id": 106,
+   "room_id": 28,
+   "starts_on": "2026-02-04",
+   "teacher_id": 2,
+   "title": "zulu"
+  },
+  {
+   "credits": 5,
+   "id": 107,
+   "room_id": 13,
+   "starts_on": "2026-01-21",
+   "teacher_id": 4,
+   "title": "jade"
+  },
+  {
+   "credits": 5,
+   "id": 109,
+   "room_id": 13,
+   "starts_on": "2026-02-17",
+   "teacher_id": 2,
+   "title": "echo"
+  },
+  {
+   "credits": 5,
+   "id": 110,
+   "room_id": 11,
+   "starts_on": "2026-02-24",
+   "teacher_id": 4,
+   "title": "echo"
+  },
+  {
+   "credits": 5,
+   "id": 112,
+   "room_id": 20,
+   "starts_on": "2025-02-24",
+   "teacher_id": 4,
+   "title": "zulu"
+  },
+  {
+   "credits": 6,
+   "id": 114,
+   "room_id": 13,
+   "starts_on": "2025-04-18",
+   "teacher_id": 2,
+   "title": "delta"
+  },
+  {
+   "credits": 6,
+   "id": 115,
+   "room_id": 10,
+   "starts_on": "2025-02-02",
+   "teacher_id": 4,
+   "title": "bravo"
+  },
+  {
+   "credits": 4,
+   "id": 118,
+   "room_id": 10,
+   "starts_on": "2025-10-13",
+   "teacher_id": 3,
+   "title": "tango"
+  }
+ ],
+ "enrollments": [
+  {
+   "course_id": 110,
+   "enrolled_on": "2026-06-09",
+   "grade": 70,
+   "id": 100,
+   "student_id": 16
+  },
+  {
+   "course_id": 100,
+   "enrolled_on": "2026-03-01",
+   "grade": 60,
+   "id": 101,
+   "student_id": 4
+  },
+  {
+   "course_id": 109,
+   "enrolled_on": "2026-04-09",
+   "grade": 80,
+   "id": 102,
+   "student_id": null
+  },
+  {
+   "course_id": 114,
+   "enrolled_on": "2025-05-16",
+   "grade": 100,
+   "id": 105,
+   "student_id": 4
+  },
+  {
+   "course_id": 109,
+   "enrolled_on": "2026-04-05",
+   "grade": 40,
+   "id": 106,
+   "student_id": 3
+  },
+  {
+   "course_id": 115,
+   "enrolled_on": "2026-05-28",
+   "grade": 80,
+   "id": 107,
+   "student_id": 1
+  },
+  {
+   "course_id": 103,
+   "enrolled_on": "2026-06-13",
+   "grade": 100,
+   "id": 110,
+   "student_id": 4
+  },
+  {
+   "course_id": 115,
+   "enrolled_on": "2026-12-30",
+   "grade": 3,
+   "id": 111,
+   "student_id": 3
+  }
+ ],
+ "rooms": [
+  {
+   "capacity": 27,
+   "code": "RM-752",
+   "id": 10
+  },
+  {
+   "capacity": 100,
+   "code": "RM-905",
+   "id": 11
+  },
+  {
+   "capacity": 93,
+   "code": "RM-083",
+   "id": 13
+  },
+  {
+   "capacity": 112,
+   "code": "RM-375",
+   "id": 15
+  },
+  {
+   "capacity": 89,
+   "code": "RM-069",
+   "id": 16
+  },
+  {
+   "capacity": 38,
+   "code": "RM-894",
+   "id": 18
+  },
+  {
+   "capacity": 66,
+   "code": "RM-209",
+   "id": 19
+  },
+  {
+   "capacity": 94,
+   "code": "RM-515",
+   "id": 20
+  },
+  {
+   "capacity": 36,
+   "code": "RM-073",
+   "id": 23
+  },
+  {
+   "capacity": 95,
+   "code": "RM-037",
+   "id": 24
+  },
+  {
+   "capacity": 45,
+   "code": "RM-925",
+   "id": 25
+  },
+  {
+   "capacity": 93,
+   "code": "RM-590",
+   "id": 28
+  }
+ ],
+ "students": [
+  {
+   "boarder": true,
+   "born_on": "2011-09-07",
+   "id": 1,
+   "name": "Rae",
+   "school_year": 1
+  },
+  {
+   "boarder": false,
+   "born_on": "2008-07-11",
+   "id": 2,
+   "name": "Wen",
+   "school_year": 6
+  },
+  {
+   "boarder": false,
+   "born_on": "2005-06-27",
+   "id": 3,
+   "name": "Lou",
+   "school_year": 9
+  },
+  {
+   "boarder": false,
+   "born_on": null,
+   "id": 4,
+   "name": "Jo",
+   "school_year": 9
+  },
+  {
+   "boarder": true,
+   "born_on": "2012-04-12",
+   "id": 5,
+   "name": "Kim",
+   "school_year": null
+  },
+  {
+   "boarder": false,
+   "born_on": "2020-08-31",
+   "id": 8,
+   "name": "Ida",
+   "school_year": 1
+  },
+  {
+   "boarder": false,
+   "born_on": "2019-08-20",
+   "id": 9,
+   "name": "Pia",
+   "school_year": 4
+  },
+  {
+   "boarder": false,
+   "born_on": "2014-11-01",
+   "id": 12,
+   "name": "Jo",
+   "school_year": 11
+  },
+  {
+   "boarder": false,
+   "born_on": null,
+   "id": 13,
+   "name": "Tia",
+   "school_year": 7
+  },
+  {
+   "boarder": false,
+   "born_on": "2015-04-13",
+   "id": 15,
+   "name": "Cai",
+   "school_year": 3
+  },
+  {
+   "boarder": true,
+   "born_on": "2008-07-01",
+   "id": 16,
+   "name": "Ola",
+   "school_year": 8
+  },
+  {
+   "boarder": true,
+   "born_on": "2005-02-16",
+   "id": 17,
+   "name": "Eli",
+   "school_year": 5
+  }
+ ],
+ "teachers": [
+  {
+   "hired_on": "2005-08-11",
+   "id": 1,
+   "name": "Ola",
+   "subject": "history"
+  },
+  {
+   "hired_on": "2010-11-20",
+   "id": 2,
+   "name": "Uma",
+   "subject": "biology"
+  },
+  {
+   "hired_on": "2010-08-22",
+   "id": 3,
+   "name": "Gus",
+   "subject": "art"
+  },
+  {
+   "hired_on": "2015-08-28",
+   "id": 4,
+   "name": "Uma",
+   "subject": "art"
+  },
+  {
+   "hired_on": "2015-12-10",
+   "id": 7,
+   "name": "Ned",
+   "subject": "music"
+  },
+  {
+   "hired_on": "2022-11-23",
+   "id": 10,
+   "name": "Lou",
+   "subject": "art"
+  }
+ ]
+}

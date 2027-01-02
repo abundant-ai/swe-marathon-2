@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c1) AS d FROM (SELECT oi.id, dt.label FROM order_items oi JOIN orders o ON oi.order_id = o.id JOIN dining_tables dt ON o.table_id = dt.id WHERE o.tip < 298.00 AND o.guests <> 7) AS q(c1, c2)

@@ -1,0 +1,1 @@
+WITH q(c1, c2) AS (SELECT COUNT(*) AS n, COUNT(DISTINCT q.c2) AS d FROM (SELECT id, CASE WHEN wage > 38.29 THEN 'high' WHEN wage IS NULL THEN 'none' ELSE 'low' END, COALESCE(wage, 38.43) FROM staff) AS q(c1, c2, c3)) SELECT q.c1, COUNT(*) AS n FROM q GROUP BY q.c1
