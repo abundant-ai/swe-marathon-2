@@ -306,16 +306,7 @@ def run_one(
         "CASE_IN": str(case_in),
         "SRC": str(eff_src),
         "TESTDATA": str(eff_td),
-        "BLENDER_CMD_TIMEOUT": str(max(60.0, float(timeout_s))),
     }
-    exp_p = case_dir / "expect.json"
-    if exp_p.is_file():
-        try:
-            sub_inv = int(json.loads(exp_p.read_text(encoding="utf-8")).get("sub_invocations", 1))
-            if sub_inv > 1:
-                env["BLENDER_CMD_TIMEOUT"] = str(max(60.0, float(timeout_s) / sub_inv))
-        except (OSError, ValueError, TypeError):
-            pass
 
     disp: int | None = None
     if kind in {"gl", "gui"}:
@@ -433,6 +424,9 @@ def run_one(
                             break
                         continue
                     rem = min(0.05, max(0.0, deadline - now))
+                    if not sel.get_map():
+                        time.sleep(rem)
+                        continue
                     if _read_ready(rem):
                         # Candidate exceeded MAX_STREAM_BYTES
                         _kill_pgrp(proc.pid)
@@ -621,15 +615,7 @@ def main() -> int:
 
         def _run_s(c: Path) -> tuple[str, int]:
             cid = case_id(c)
-            sub_inv = 1
-            exp_p = c / "expect.json"
-            if exp_p.is_file():
-                try:
-                    sub_inv = max(1, int(json.loads(exp_p.read_text(encoding="utf-8")).get("sub_invocations", 1)))
-                except (OSError, ValueError, TypeError):
-                    sub_inv = 1
-            min_floor = 60.0 * sub_inv + (60.0 if sub_inv > 1 else 0.0)
-            tmo = min(1800.0, max(min_floor, 20.0 * gold_times.get(cid, 5.0)))
+            tmo = min(1800.0, max(60.0, 20.0 * gold_times.get(cid, 5.0)))
             rc, _ = run_one(c, out_s, cand_bin, src_dir=args.src, testdata_dir=args.testdata, uid=args.uid, timeout_s=tmo, wrap=sub_wrap, disp_pool=disp_pool)
             return cid, rc
 

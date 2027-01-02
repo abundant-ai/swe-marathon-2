@@ -99,8 +99,8 @@ Everything the installed Blender 4.3.2 does:
 
 Out of scope: GPU compute devices for Cycles (CUDA, OptiX, HIP, oneAPI, Metal), OpenImageDenoise
 (OIDN), Open Shading Language (OSL), OpenVDB and Mantaflow fluid/smoke simulations, USD, Alembic,
-OpenXR/VR, NDOF 3D mice, Wayland, online extension repositories and network features—none of which
-are enabled or reachable in this environment.
+OpenXR/VR, NDOF 3D mice, Wayland, extension package and repository management (`-c extension`,
+`BLENDER_USER_EXTENSIONS`), and network features.
 
 ## Clean-room rules
 
