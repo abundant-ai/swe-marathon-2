@@ -1,0 +1,9 @@
+# The sign-off set (maps, positions, values), the house AIs' sources and the reference AI are
+# private and are staged into tests/private/ and solution/oracle/ at packaging time; build output
+# and local runs stay out of the repository.
+tests/private/
+solution/oracle/
+experiment/
+target/
+__pycache__/
+.ruff_cache/

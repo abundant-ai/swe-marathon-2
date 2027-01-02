@@ -1,0 +1,24 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . # #
+  # . . . #
+   # # # #
+rule turns 150
+rule start-ore 6
+rule hearth-income 2
+rule tap-income 1
+rule hearth-hp 15
+rule supply 12
+rule capture 2
+turn 88
+ore 0 2
+piece 1 -1 guard them 5
+piece -1 0 guard me 5
+piece 0 0 guard me 2
+piece 0 1 guard them 4
+review 1
+end
+value -4

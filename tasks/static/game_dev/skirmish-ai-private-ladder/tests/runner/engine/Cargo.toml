@@ -1,0 +1,11 @@
+[package]
+name = "veinfront"
+version = "1.0.0"
+edition = "2021"
+description = "Veinfront: the rules, the board and the text formats of the game"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
