@@ -1,0 +1,44 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "render_f12_and_save_image"
+weight = 1.0
+type = "rubric"
+description = '''
+Switching to the Rendering workspace, rendering hero.blend from the GUI (Render > Render Image /
+F12), and saving the rendered PNG match the reference.
+
+All of these must hold on hero.blend: (1) scrolling/middle-dragging the top workspace bar and
+clicking the Rendering workspace tab displays the dedicated Rendering layout (Image Editor above
+Timeline on the left, Render Properties on the right), and triggering Render > Render Image (or F12)
+completes a Cycles CPU render of {P:hero_name} whose Render Result matches the reference's framing,
+lighting, and material colour (visible in the Render window and, after closing it, in the Rendering
+workspace Image Editor); (2) saving the rendered image via Image > Save As to `gui_render.png` in
+each working folder produces a valid fully opaque color PNG (`"opaque": true`) matching the
+reference's dimensions (320x240) and pixel content (dual-background full-frame RMSE <= 0.025,
+center-crop RMSE <= 0.045, reference foreground subject RGB RMSE <= 0.06, and chromatic foreground
+RMSE <= 0.035 rejecting any BW or RGB-encoded grayscale save) verified via
+`/cua/bin/inspect render /cua/sub/gui_render.png /cua/ref/gui_render.png` (`"ok": true`).
+
+Steps, the same in both programs: start both on `hero.blend`; scroll/middle-drag the top workspace
+bar and click the Rendering workspace tab (screenshot both showing the Rendering layout); trigger
+Render > Render Image; wait for render completion and screenshot both; save the image via Image >
+Save As as `gui_render.png` in each working directory using the dialog's default format and Color
+settings (do not manually switch Color mode from BW to RGBA if a build defaults to BW); close the
+temporary render window to confirm Render Result in the Rendering workspace Image Editor
+(screenshot both); run `/cua/bin/inspect render /cua/sub/gui_render.png /cua/ref/gui_render.png`.
+'''
+levels = [
+  '''
+No higher level applies: Rendering workspace layout is wrong/missing, or Render Image crashes, is
+blank, or does not match the scene.
+''',
+  '''
+Only this case: Rendering workspace layout and GUI Render Result both match the reference, but
+saving `gui_render.png` fails or fails `/cua/bin/inspect render` (`"ok": false`).
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

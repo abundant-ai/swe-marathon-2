@@ -1,0 +1,39 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "main_window_layout"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening hero.blend displays the full Blender 4.3 main window matching the reference.
+
+All of these must hold: (1) both programs open hero.blend showing the 3D Viewport with the torus
+({P:hero_name}) in the same orientation and position, the Outliner (top-right), the Properties editor
+(bottom-right), the Timeline (bottom), and the top menu bar (File, Edit, Render, Window, Help);
+(2) after widening the Outliner divider and scrolling the top workspace tab bar in both builds, the
+Outliner lists Scene Collection, Camera, Light and {P:hero_name}, and the workspace tabs appear in
+order (Layout, Modeling, Sculpting, UV Editing, Texture Paint, Shading, Animation, Rendering,
+Compositing, Geometry Nodes, Scripting); (3) opening File and Render menus in both shows matching
+core entries in order (File: New, Open, Save, Save As, Link, Append, Import, Export, Quit; Render:
+Render Image, Render Animation, View Render).
+
+Steps, the same in both programs: launch both on `hero.blend`; wait for initial draw and click in
+each viewport; screenshot initial layout; open File menu in each (screenshot); dismiss (Escape) and
+open Render menu in each (screenshot); dismiss (Escape), widen the right Outliner column slightly and
+scroll the top workspace bar horizontally in both builds across overlapping views through Scripting
+(screenshot both showing the Outliner object names and all workspace tabs).
+'''
+levels = [
+  '''
+No higher level applies: window does not open, 3D scene is missing/wrong, major panels (Outliner,
+Properties, Timeline) are absent, or screenshots do not confirm the conditions.
+''',
+  '''
+Only this case: the 3D Viewport, Outliner, Properties and Timeline match, but one or two top-bar
+menus or workspace tabs differ.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

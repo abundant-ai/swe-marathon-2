@@ -1,0 +1,54 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "viewport_sidebar_and_shading"
+weight = 1.0
+type = "rubric"
+description = '''
+3D Viewport Sidebar (N), Toolbar (T), viewport navigation (orbit, pan, zoom), overlay toggle, and
+shading modes match the reference.
+
+All of these must hold on hero.blend: (1) pressing N toggles the right Sidebar open and closed
+(showing Item > Transform with Location, Rotation, Scale, and Dimensions matching the reference for
+{P:hero_name} when open, and closing cleanly when pressed again), and pressing T toggles the left
+Toolbar hidden and visible again (a permanently one-way Sidebar or Toolbar that cannot toggle back
+is a functional failure); (2) orbiting with a middle-mouse drag (`/cua/bin/drag ... 2`) rotates the
+viewport viewing orientation, panning with Shift+middle-mouse drag (or the hand pan widget)
+translates the framing, and zooming (scroll wheel or numpad `+`/`-`) changes the apparent size of
+{P:hero_name}, each matching the reference while {P:hero_name}'s N-sidebar Transform numbers stay
+unchanged; (3) clicking the Show Overlays button in the viewport header (middle-dragging the
+viewport header left first if clipped at 830px width) hides the floor grid, axes, 3D cursor, and
+selected-object outline/origin (viewport gizmos have a separate toggle) and clicking it again
+restores all of them in Solid shading; (4) switching viewport shading to Wireframe draws the torus
+wireframe and switching back to Solid restores shaded drawing.
+
+Steps, the same in both programs (keep saved evidence screenshots compact, at most 10 milestone
+captures total): start both on `hero.blend`, dismiss the splash screen, and select {P:hero_name}
+(screenshot 1: selected baseline with Toolbar visible and Sidebar closed); press N to open the
+Sidebar and T to hide the Toolbar (screenshot 2); perform an identical middle-mouse drag orbit
+(screenshot 3), Shift+middle pan (screenshot 4), and scroll-wheel zoom (screenshot 5, confirming
+N-sidebar Transform values stay fixed after each step); middle-drag the viewport header left to
+expose the overlay/shading icons if clipped; toggle Show Overlays off (screenshot 6) and toggle
+Show Overlays back on while still in Solid shading (screenshot 7 confirming grid, axes, 3D cursor,
+outline, and origin all return); switch to Wireframe (screenshot 8) and back to Solid (screenshot
+9); finally hover each 3D Viewport and press N and T again to close the Sidebar and restore the
+Toolbar (screenshot 10 confirming both toggled back to closed Sidebar and visible Toolbar).
+'''
+levels = [
+  '''
+No higher level applies: Sidebar or Toolbar fails to toggle in either direction (including a
+permanently one-way Sidebar that opens on N but cannot close on a second N, or a Toolbar that
+cannot restore on T), viewport orbit/pan/zoom does not move the view (or wrongly alters object
+transforms), overlay toggle fails to hide or restore overlays, or Wireframe/Solid shading fails.
+''',
+  '''
+Only this case: bidirectional N Sidebar and T Toolbar toggling, viewport navigation, and
+Wireframe/Solid shading all succeed, but one control has a minor discrepancy (e.g., a single
+overlay element such as the 3D cursor does not restore when Show Overlays is toggled back on, or
+minor pan/zoom framing offset).
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

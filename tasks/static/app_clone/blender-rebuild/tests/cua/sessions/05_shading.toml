@@ -1,0 +1,48 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "shading_workspace_and_nodes"
+weight = 1.0
+type = "rubric"
+description = '''
+Shading workspace and Shader Editor display HeroMat's Principled BSDF graph matching the reference.
+
+All of these must hold on hero.blend: (1) switching to the Shading workspace (by scrolling the top
+workspace tab bar if needed, hovering briefly over the exposed Shading tab until it highlights, and
+clicking it—or pressing Ctrl+PageDown to reach Shading) opens the split layout with a 3D Viewport
+(top) and Shader Editor (bottom); (2) with {P:hero_name} selected, the Shader Editor displays the
+Principled BSDF node linked to the Material Output Surface socket with Metallic 0.600 and Roughness
+0.300 matching the reference (ignore node selection-outline highlight differences); (3) editing the
+Principled BSDF Roughness value from 0.300 to 0.900 visibly updates the socket field and makes the
+top Material Preview 3D Viewport torus visibly rougher/less glossy matching the reference, and
+pressing Ctrl+Z restores Roughness to 0.300 and the glossy Material Preview matching the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; select {P:hero_name}; switch to the
+Shading workspace (scroll the top workspace bar if needed, move the pointer over the exposed Shading
+tab and pause ~0.4 s until the tab highlights before clicking, then leave the pointer on the tab
+briefly before moving away—or press Ctrl+PageDown); poll until the Shading tab, Material Preview 3D
+Viewport, and Shader Editor finish rendering (allow up to 60 seconds for cold software OpenGL
+`llvmpipe` shader compilation; if Layout remains active and responsive after waiting, retry the
+deliberate hover-and-click on the highlighted Shading tab once before declaring failure); capture
+the split Shading layout with the linked Principled BSDF -> Material Output (Surface) graph and
+Metallic 0.600 / Roughness 0.300 clearly legible (screenshot both); click the Roughness socket value
+on Principled BSDF, type `0.9` and press Return, wait for the Material Preview 3D Viewport to settle
+and capture the rougher surface and updated `0.900` field (screenshot both); press Ctrl+Z and
+confirm Roughness returns to `0.300` with the glossy preview restored (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Shading workspace does not open, Shader Editor is blank/missing, the
+Principled BSDF -> Material Output Surface link is missing or miswired, or interactive Roughness
+editing/undo fails to update the socket and Material Preview.
+''',
+  '''
+Only this case: Shading split layout, HeroMat, Principled BSDF -> Material Output Surface link,
+and interactive Roughness edit/undo all work, but a displayed socket value differs from the
+reference by at most 0.02 or node layout has a minor visual discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference at displayed precision.
+''',
+]

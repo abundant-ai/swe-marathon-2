@@ -1,0 +1,74 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "animation_timeline_scrub"
+weight = 1.0
+type = "rubric"
+description = '''
+Switching to the Animation workspace, scrubbing the Dope Sheet / Timeline, authoring a keyframe in
+the GUI, and playing/pausing animation on anim.blend match the reference.
+
+All of these must hold on anim.blend: (1) scrolling the top workspace bar and clicking the Animation
+workspace tab displays the dedicated Animation layout (camera viewport + 3D Viewport + Dope Sheet /
+Timeline editors) with keyframe markers at frames 1 and 24 and the Cube at (0, 0, 0) on frame 1;
+(2) scrubbing the Dope Sheet / Timeline ruler to {P:anim_mid_frame} moves the Cube along X and Z in
+the unobstructed 3D Viewport (N-sidebar closed) and updates the N-sidebar Location fields to the same
+interpolated coordinates as the reference; (3) jumping to frame 24 places the Cube at
+X={P:anim_end_x}, Z=1.0 in the N-sidebar and moves it correspondingly in the unobstructed perspective
+3D Viewport matching the reference (accept camera-view clipping matching the reference); (4) returning
+to frame {P:anim_mid_frame}, moving the Cube upward (`G`, `Z`, `1.5`, `Enter`) and inserting a
+keyframe via the `I` shortcut in the 3D Viewport (choosing Location if a menu opens; accept default
+`I` keying additional channels when no menu opens; do NOT fall back to `Object > Animation > Insert
+Keyframe` if `I` does nothing after a focused retry—a broken `I` keyframe-insert shortcut is a
+functional failure) creates a visible keyframe marker matching the reference at
+frame {P:anim_mid_frame} in the Dope Sheet that persists after scrubbing to frame 1 and back to
+frame {P:anim_mid_frame} (with updated Z matching the reference); (5) jumping to frame 1 and
+pressing Space ONCE starts continuous active playback: two consecutive screenshots taken ~0.3–0.4 s
+apart WITHOUT any second keypress show the Timeline's active Pause control (`||`) and the playhead
+continuing to advance autonomously between the two in-play captures (distinguishing real playback
+from a discrete frame-step binding; compare Location numbers only when stopped, not mid-playback,
+and allow different progressed frames); then after stopping with Space and returning to frame 1,
+pressing Space to play for ~0.4 s and pressing Space to pause settles cleanly at a stable paused
+frame (verified by a follow-up capture ~0.5 s later showing the same paused playhead; accept forward
+progression even if a faster build wraps past frame 24).
+
+Steps, the same in both programs (keep saved evidence screenshots compact—at most 10 named
+milestone captures total, skipping separate startup/splash captures so the final playback and pause
+captures are always preserved for grading): start both on `anim.blend`, dismiss the splash screen,
+scroll the top workspace bar and click Animation, hover the Dope Sheet and press Home to fit
+keyframes, select Cube and open the N-sidebar (milestone 1: Animation layout, Dope Sheet markers at
+1 and 24, and frame 1 Location `(0, 0, 0)`); drag the Dope Sheet ruler to {P:anim_mid_frame}
+(milestone 2: N-sidebar open showing interpolated X/Y/Z), then close N (milestone 3: unobstructed
+3D Viewport at {P:anim_mid_frame}); jump to frame 24 with N closed (milestone 4: unobstructed
+perspective 3D Viewport at frame 24) and open N (milestone 5: frame 24 Transform X={P:anim_end_x},
+Y=0, Z=1.0); return to frame {P:anim_mid_frame}, move Cube with `G Z 1.5 Enter`, press `I` (select
+Location if prompted) to author a keyframe, then scrub to frame 1 and back to {P:anim_mid_frame}
+(milestone 6: persisted Dope Sheet marker at {P:anim_mid_frame} and updated Z in N-sidebar); jump
+back to frame 1 (`Shift+Left`), press Space ONCE to start active playback, wait ~0.3 s (milestone
+7: in-play capture 1 showing the active Pause icon and progressed playhead), then wait ~0.4 s with
+NO further input (milestone 8: in-play capture 2 confirming the active Pause icon and autonomous
+playhead advancement); press Space to stop and Shift+Left to reset to frame 1; finally press Space
+to play for ~0.4 s and press Space to pause (milestone 9: paused progressed frame), then wait ~0.5 s
+with no input and capture again (milestone 10: identical paused playhead confirming playback
+settled cleanly).
+'''
+levels = [
+  '''
+No higher level applies: animation does not evaluate on frame change, endpoints do not match,
+interactive keyframe insertion via `I` in the 3D Viewport fails or does not persist, Space fails to
+run continuous active playback
+(e.g., stays paused or only steps a fixed frame count per keypress without autonomous progression
+and active Pause icon) or fails to pause cleanly, or Cube position differs by more than 10% of axis
+travel from the reference.
+''',
+  '''
+Only this case: workspace layout, frame 1 and 24 endpoints, ruler scrubbing, Y=0, interactive
+keyframe authoring/persistence, and continuous Space play/pause progression all succeed, but
+intermediate frame {P:anim_mid_frame} interpolation differs by at most 10% of each moving axis's
+total travel.
+''',
+  '''
+Every condition holds for the submission and matches the reference at displayed precision.
+''',
+]
