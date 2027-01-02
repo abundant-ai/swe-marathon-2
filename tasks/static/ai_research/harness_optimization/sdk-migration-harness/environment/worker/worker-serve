@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Start the pinned model behind the meter, if it is not already running.
+
+The model server (llama.cpp's llama-server) listens on 127.0.0.1:8001 and the meter on
+127.0.0.1:8000; /app/worker.lock.json pins the model and the server. Logs go to $WORKER_STATE
+(default /tmp/worker). Safe to run again: it returns at once when the meter answers.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+STATE = os.environ.get("WORKER_STATE", "/tmp/worker")
+LOCK = "/app/worker.lock.json"
+
+
+def healthy(url):
+    try:
+        with urllib.request.urlopen(url, timeout=2) as reply:
+            return reply.status == 200
+    except OSError:
+        return False
+
+
+def main():
+    if healthy("http://127.0.0.1:8000/health"):
+        return 0
+    with open(LOCK, encoding="utf-8") as handle:
+        lock = json.load(handle)
+    serve = lock["server"]
+    os.makedirs(os.path.join(STATE, "keys"), exist_ok=True)
+    env = dict(os.environ, LD_LIBRARY_PATH=serve["library_path"])
+    with open(os.path.join(STATE, "server.log"), "ab") as log:
+        subprocess.Popen([serve["binary"], "-m", lock["model"]["path"], "--host", "127.0.0.1",
+                          "--port", "8001", *serve["arguments"]],
+                         stdout=log, stderr=log, env=env, start_new_session=True)
+    with open(os.path.join(STATE, "meter.log"), "ab") as log:
+        subprocess.Popen([sys.executable, "/opt/worker/broker.py"], stdout=log, stderr=log,
+                         env=dict(os.environ, WORKER_KEYS_DIR=os.path.join(STATE, "keys"),
+                                  WORKER_LOG=os.path.join(STATE, "calls.jsonl")),
+                         start_new_session=True)
+    for _ in range(600):
+        if healthy("http://127.0.0.1:8001/health") and healthy("http://127.0.0.1:8000/health"):
+            return 0
+        time.sleep(0.5)
+    print(f"the model server did not come up; see {STATE}/server.log", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

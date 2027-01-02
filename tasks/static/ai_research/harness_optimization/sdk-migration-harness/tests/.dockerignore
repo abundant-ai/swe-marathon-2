@@ -1,0 +1,8 @@
+**/.git
+private/gen
+**/__pycache__
+**/*.pyc
+
+app/staging/cell/
+app/staging/bin/*
+!app/staging/bin/stagectl

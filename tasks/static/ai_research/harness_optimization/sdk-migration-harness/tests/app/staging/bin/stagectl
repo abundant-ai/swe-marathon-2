@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Generate migration patches for the staging services.
+
+    stagectl list                    list service names and their changed-line limits
+    stagectl rollout [SERVICE ...]   run the migration agent and save its patches
+
+Rollout prints the output directory and the execution time for each service.
+"""
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+STAGING = Path("/app/staging")
+AGENT = Path("/app/agent/agent")
+QUOTA_PATH = Path("/app/quota.json")
+KEYS = Path(os.environ.get("WORKER_STATE", "/tmp/worker")) / "keys"
+
+
+def run_agent(name, scratch, output, slot, quota):
+    repo = scratch / "repo"
+    shutil.copytree(STAGING / name, repo)
+    patch = output / f"{name}.patch"
+    key = f"staging-{name}-{secrets.token_hex(6)}"
+    KEYS.mkdir(parents=True, exist_ok=True)
+    key_file = KEYS / f"{key}.json"
+    key_file.write_text(json.dumps({**quota["model"], "slot": slot}))
+    env = dict(
+        os.environ,
+        WHARFLINE_MODEL_URL="http://127.0.0.1:8000/v1",
+        WHARFLINE_MODEL_KEY=key,
+        TMPDIR=str(scratch),
+    )
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(AGENT),
+                "migrate",
+                "--repo",
+                str(repo),
+                "--out",
+                str(patch),
+            ],
+            env=env,
+            timeout=quota["wall_seconds"],
+            cwd=str(AGENT.parent),
+            check=False,
+        )
+        status = result.returncode
+    except subprocess.TimeoutExpired:
+        print(f"{name}: the agent exceeded {quota['wall_seconds']} seconds")
+        status = 1
+    finally:
+        key_file.unlink(missing_ok=True)
+    print(f"{name}: {time.monotonic() - started:.1f} seconds, exit {status}")
+    if status == 0 and patch.is_file():
+        print(patch)
+        return True
+    return False
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    command, rest = argv[0], argv[1:]
+    limits = json.loads((STAGING / "limits.json").read_text())
+    if command == "list" and not rest:
+        for name, row in sorted(limits.items()):
+            print(f"{name}: up to {row['limit']} changed lines")
+        return 0
+    if command != "rollout":
+        print(__doc__, file=sys.stderr)
+        return 2
+    names = rest or sorted(limits)
+    if any(name not in limits for name in names) or len(names) != len(set(names)):
+        print("Choose distinct service names from stagectl list.", file=sys.stderr)
+        return 2
+    quota = json.loads(QUOTA_PATH.read_text())
+    output = Path(tempfile.mkdtemp(prefix="stagectl-patches-"))
+    print(f"Patches: {output}", flush=True)
+    complete = True
+    for slot, name in enumerate(names):
+        with tempfile.TemporaryDirectory(prefix="stagectl-work-") as scratch:
+            if not run_agent(name, Path(scratch), output, slot, quota):
+                complete = False
+    return 0 if complete else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
