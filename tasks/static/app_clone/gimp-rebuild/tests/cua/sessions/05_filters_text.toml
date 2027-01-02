@@ -1,0 +1,59 @@
+[cua]
+max_turns = 140
+
+[[criterion]]
+id = "gaussian_blur_and_text_layer"
+weight = 1.0
+type = "rubric"
+description = '''
+Applying Gaussian Blur filter, creating an editable Text layer using pinned system font, persisting
+both to XCF, and verifying restored blur and in-place text editability on reopen.
+
+All of these must hold on `scene.png`:
+(1) Opening Filters > Blur > Gaussian Blur..., setting Size X and Size Y to `{P:blur_sigma}`,
+updates the live canvas preview and applies cleanly on OK (matching blur softening in both);
+(2) Selecting the Text tool (`T`), setting font to `DejaVu Sans Book` (DejaVu Sans) and size to
+`32` px, clicking near image coordinate `(40, 40)` on the canvas, and typing `{P:label_text}`
+creates a visible, crisp text layer rendered in `DejaVu Sans Book`;
+(3) Saving via File > Save As... to `annotated.xcf` preserves the editable text layer metadata
+verified by `/cua/bin/inspect xcfdiff /cua/sub/annotated.xcf /cua/ref/annotated.xcf` (`match: true`),
+and stopping + reopening `annotated.xcf` restores both the blurred image and the editable
+`DejaVu Sans Book` `32` px text layer, allowing `!` to be appended in place with the Text tool
+without increasing the layer count above 2;
+(4) Exporting `annotated.png` via File > Export As... matches the reference in
+`/cua/bin/inspect imgdiff /cua/sub/annotated.png /cua/ref/annotated.png blur_text` (`match: true`).
+
+Steps, the same in both programs:
+Start both on `scene.png` (keep embedded profile and close Welcome if shown); open Filters > Blur >
+Gaussian Blur..., set Size X = `{P:blur_sigma}` (linked to Size Y), screenshot both showing the
+blurred preview, click OK; select Text tool (`T`), set Font to `DejaVu Sans Book` (`DejaVu Sans`)
+and Size to `32` px in Tool Options, click at image coordinate `(40, 40)` on each canvas (using
+status-bar coordinates; pan if needed), type `{P:label_text}`, commit by clicking the Move tool
+icon in the toolbox (or press `Escape` to leave text entry before pressing `M`) — verify the label
+reads `{P:label_text}` exactly with no stray `m` — and screenshot both; save `annotated.xcf` via
+File > Save As... and run `/cua/bin/inspect xcfdiff /cua/sub/annotated.xcf /cua/ref/annotated.xcf`;
+export `annotated.png` via File > Export As... and run `/cua/bin/inspect imgdiff
+/cua/sub/annotated.png /cua/ref/annotated.png blur_text`; stop both with `/cua/bin/stop-all`, reopen
+`annotated.xcf` in both, screenshot showing restored blur and text layer, select Text tool (`T`),
+click the existing text and append `!` in place (confirming layer count stays 2 with `DejaVu Sans
+Book` `32` px), and screenshot both without resaving `annotated.xcf`.
+'''
+levels = [
+  '''
+No higher level applies: Gaussian Blur fails, Text tool fails to create a readable `DejaVu Sans Book`
+text layer, `annotated.xcf` fails `xcfdiff`, reopening `annotated.xcf` loses the blur or fails
+in-place text editing (or spawns a 3rd layer), or `annotated.png` is missing/unreadable or has a
+major visual mismatch (wrong text/blur sigma or baseline offset `> 12 px`).
+''',
+  '''
+Only this case (strictly below full credit): Gaussian Blur, `DejaVu Sans Book` rendering, `xcfdiff`
+(`match: true`), and reopened in-place text editing all pass, and the lower blurred background
+matches (`bg_lower_psnr >= 39 dB`), but a minor text baseline or kerning offset (`<= 12 px`) causes
+`imgdiff blur_text` to report `match: false` while blur and glyphs visually match.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, including reopened
+in-place text editing and both `xcfdiff` and `imgdiff blur_text` reporting `match: true` (any minor
+offset within `imgdiff blur_text` tolerances qualifies for full credit).
+''',
+]

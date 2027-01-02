@@ -1,0 +1,78 @@
+[cua]
+max_turns = 140
+
+[[criterion]]
+id = "new_document_paint_and_tabs"
+weight = 1.0
+type = "rubric"
+description = '''
+Launching with no file arguments, creating a new blank canvas, freehand pointer painting with
+Paintbrush, Undo/Redo, multi-document tab switching and zoom, and persisting the painted result.
+
+All of these must hold:
+(1) Launching both programs with no file arguments (`/cua/bin/run-submission` and
+`/cua/bin/run-reference`) opens the main workspace cleanly; opening `File > New...` (`Ctrl+N`),
+entering Width `{P:new_width}` px and Height `{P:new_height}` px (leaving defaults otherwise), and
+clicking OK creates a matching blank canvas of `{P:new_width}x{P:new_height}` px in both;
+(2) Selecting the Paintbrush tool (`P`), setting Foreground Color to RGB `210, 50, 40` (`#d23228`),
+choosing a hard round brush (`2. Hardness 100` or default solid round brush) at Size `28` px, and
+dragging a single continuous **bent V-shaped stroke** through a non-collinear waypoint via
+`/cua/bin/drag-path` from image coordinate `(60, 50)` through `(180, 210)` to `(320, 60)` without
+releasing the mouse button paints a visible reddish V-shaped stroke tracking the intermediate bend
+(not a straight line between endpoints); pressing `Ctrl+Z` (Undo) removes the entire bent stroke in
+one step and pressing `Ctrl+Y` (Redo) restores the entire bent stroke cleanly;
+(3) Opening `badge.png` via `File > Open...` opens a second document tab without altering the
+painted document; switching to the `badge.png` tab shows the transparent badge intact, switching
+back to the painted tab restores the bent painted stroke intact, and changing zoom (`View > Zoom >
+50%` then `View > Zoom > 100%`) updates the viewport cleanly;
+(4) Saving the painted document as `painted.xcf` (`File > Save As...`), exporting `painted.png`
+(`File > Export As...`), and batch-rendering `painted.xcf` via `/cua/bin/run-submission-batch
+painted.xcf painted_cli.png` produces matching `{P:new_width}x{P:new_height}` dimensions in
+`/cua/bin/inspect imginfo` and `/cua/bin/inspect xcfinfo`, matching GUI-vs-CLI round-trip pixels in
+`/cua/bin/inspect imgdiff /cua/sub/painted_cli.png /cua/sub/painted.png strict` (`match: true`), and
+matching bent painted pixels against the reference in `/cua/bin/inspect imgdiff /cua/sub/painted.png
+/cua/ref/painted.png paint` (`match: true`).
+
+Steps, the same in both programs:
+Start both with no file arguments (`/cua/bin/run-submission` and `/cua/bin/run-reference`) and close
+any Welcome dialog; press `Ctrl+N` (`File > New...`), set Width to `{P:new_width}` and Height to
+`{P:new_height}`, click OK, and screenshot both; select Paintbrush (`P`), set Foreground Color to
+RGB `210, 50, 40` (`#d23228`), select hard round brush `2. Hardness 100` (or solid round brush) and
+set Size to `28`; check the live canvas rulers / bottom-left status-bar coordinates after `Ctrl+N`
+settles to map image coordinates `(60, 50)`, `(180, 210)`, and `(320, 60)` to screen coordinates in
+each window, drag the continuous V-shaped path via `/cua/bin/drag-path X1 Y1 X2 Y2 X3 Y3` in each
+window, and screenshot both showing the visible bend; press `Ctrl+Z` (Undo) and screenshot both
+showing the entire bent stroke removed in one undo; press `Ctrl+Y` (Redo) and screenshot both
+showing the full bent stroke restored; choose `File > Open...` and open `badge.png` in a second
+document tab (resizing the chooser if needed), screenshot both showing `badge.png` active; click the
+first document tab to switch back to the painted canvas, change zoom via `View > Zoom > 50%`
+(screenshot both) and back to `View > Zoom > 100%`; save the painted document via `File > Save
+As...` as `painted.xcf` and export via `File > Export As...` as `painted.png`; run
+`/cua/bin/run-submission-batch painted.xcf painted_cli.png`, `/cua/bin/inspect xcfinfo
+/cua/sub/painted.xcf`, `/cua/bin/inspect xcfinfo /cua/ref/painted.xcf`, `/cua/bin/inspect imginfo
+/cua/sub/painted.png`, `/cua/bin/inspect imginfo /cua/ref/painted.png`, `/cua/bin/inspect imgdiff
+/cua/sub/painted_cli.png /cua/sub/painted.png strict`, and `/cua/bin/inspect imgdiff
+/cua/sub/painted.png /cua/ref/painted.png paint`.
+'''
+levels = [
+  '''
+No higher level applies: no-arg launch fails, `Ctrl+N` fails to create `{P:new_width}x{P:new_height}`,
+Paintbrush drag leaves a blank canvas, draws only a straight line ignoring the `(180, 210)` bend,
+or uses the wrong color, single-step Undo/Redo fails, multi-tab switching loses or corrupts the
+painted document, or `painted.xcf` / `painted.png` is missing, wrong size, or fails
+`painted_cli.png` strict self-consistency.
+''',
+  '''
+Only this case (strictly below full credit): no-arg launch, `{P:new_width}x{P:new_height}` creation,
+visible reddish bent V-shaped Paintbrush stroke, single-step Undo/Redo, tab isolation,
+`xcfinfo`/`imginfo` exact dimensions, and `painted_cli.png` strict self-consistency all pass, but
+minor brush profile or drag alignment variation causes `imgdiff paint` against the reference to
+report `match: false` while the stroke color, bend, and location clearly match visually.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, including visible
+V-stroke bend, single-step Undo/Redo, multi-tab isolation, zoom, `xcfinfo`/`imginfo` matching
+`{P:new_width}x{P:new_height}`, `painted_cli.png` matching `painted.png` under `strict`, and
+`painted.png` matching the reference under `paint`.
+''',
+]

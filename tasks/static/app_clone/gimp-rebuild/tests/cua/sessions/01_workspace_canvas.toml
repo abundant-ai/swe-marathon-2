@@ -1,0 +1,99 @@
+[cua]
+max_turns = 140
+
+[[criterion]]
+id = "workspace_layout"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens a multi-layer XCF project with the same GIMP workspace layout and rendering.
+
+All of these must hold on `project.xcf`:
+(1) Opening `project.xcf` displays the main GIMP window with the top menu bar (File, Edit, Select,
+View, Image, Layer, Colors, Tools, Filters, Windows, Help), left toolbox panel, central image
+canvas showing the multi-layer composite (cream background, reddish Multiply rectangle, masked blue
+Screen glow on the right half, green BadgeItem inside the Annotations group, and horizontal/vertical
+guides), and right dockable Layers panel;
+(2) The Layers dockable lists the same layer stack and names as the reference (`Annotations` group
+containing `BadgeItem`, `MaskedGlow` with its visible layer mask thumbnail, `AccentMultiply`, and
+`Background`);
+(3) Opening the `File`, `Image`, and `Colors` menus shows the matching top-level editing actions.
+
+Steps, the same in both programs:
+Start both on `project.xcf` (`/cua/bin/run-submission project.xcf` and `/cua/bin/run-reference
+project.xcf`); dismiss any first-run Welcome dialog, widen the Layers dock and fit/zoom the canvas
+if needed so all layer names and the full composite are visible, expand the `Annotations` layer
+group if collapsed, and save a settled screenshot of both side by side; open the `File` menu and
+screenshot it, then press `Escape`; open the `Image` menu and screenshot it, then press `Escape`;
+open the `Colors` menu and screenshot it, then press `Escape` (capture each menu in both programs,
+sequentially if X menu grabs prevent simultaneous open menus).
+'''
+levels = [
+  '''
+No higher level applies: the submission fails to launch, fails to render `project.xcf`, is missing
+major workspace elements or layers, or required screenshots (including `File`, `Image`, and `Colors`
+menus) are missing.
+''',
+  '''
+Only this case: the canvas and layer stack match, but minor menu items or dockable details differ.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference across workspace,
+expanded layer stack, and all three menus (`File`, `Image`, and `Colors`).
+''',
+]
+
+[[criterion]]
+id = "xcf_gui_cli_persistence"
+weight = 1.0
+type = "rubric"
+description = '''
+Layer edits made in the GUI persist to XCF, reopen intact in the GUI, and render identically in
+headless batch CLI.
+
+All of these must hold on `project.xcf`:
+(1) Toggling the visibility eye icon of `MaskedGlow` off and setting `AccentMultiply` opacity to
+`{P:layer_opacity}`% updates the live canvas identically in both programs;
+(2) Saving via File > Save As... to `edited.xcf` writes a valid multi-layer XCF whose layer stack,
+visibility flags, opacity, masks, and guides match the reference in `/cua/bin/inspect xcfdiff
+/cua/sub/edited.xcf /cua/ref/edited.xcf` (`match: true`);
+(3) Stopping both programs (`/cua/bin/stop-all`) and reopening `edited.xcf` in the GUI shows the
+exact persisted state (`MaskedGlow` still hidden, `AccentMultiply` still at `{P:layer_opacity}`%
+opacity, all layers and mask still editable, and temporarily toggling `MaskedGlow` visible confirms
+its layer mask is still actively applied to only the right half before undoing without overwriting
+`edited.xcf`);
+(4) Rendering `edited.xcf` through each program's headless batch CLI (`/cua/bin/run-submission-batch
+edited.xcf edited_cli.png` and `/cua/bin/run-reference-batch edited.xcf edited_cli.png`) produces
+matching pixels in `/cua/bin/inspect imgdiff /cua/sub/edited_cli.png /cua/ref/edited_cli.png strict`
+(`match: true`), proving the GUI and CLI produce compatible persistent XCF state.
+
+Steps, the same in both programs:
+With `project.xcf` open, click the visibility eye icon on `MaskedGlow` to hide it; select
+`AccentMultiply`, set its Opacity slider/entry to `{P:layer_opacity}`, press Enter, and screenshot
+both; choose File > Save As..., save as `edited.xcf`, and run `/cua/bin/inspect xcfdiff
+/cua/sub/edited.xcf /cua/ref/edited.xcf`; stop both with `/cua/bin/stop-all`, relaunch both on
+`edited.xcf`, select `AccentMultiply`, and screenshot both showing persisted visibility and opacity;
+temporarily click `MaskedGlow`'s visibility eye ON to confirm its mask still restricts the blue
+glow to the right half, screenshot both, then press `Ctrl+Z` (or toggle it back off) without
+overwriting `edited.xcf`; run `/cua/bin/run-submission-batch edited.xcf edited_cli.png`,
+`/cua/bin/run-reference-batch edited.xcf edited_cli.png`, and `/cua/bin/inspect imgdiff
+/cua/sub/edited_cli.png /cua/ref/edited_cli.png strict`.
+'''
+levels = [
+  '''
+No higher level applies: edits do not update the canvas, persisted layer state is lost on reopen,
+`edited.xcf` is missing/unreadable or drops/alters layers, visibility, masks, or guides, or
+`edited_cli.png` is missing/unreadable or has `PSNR < 25 dB` or `SSIM < 0.90` in `imgdiff`.
+''',
+  '''
+Only this case (strictly below full credit): GUI reopen preserves all five layers, `MaskedGlow`
+hidden, and `AccentMultiply` opacity, `edited.xcf` preserves the multi-layer structure/visibility/
+masks/guides with at most a minor opacity rounding difference (`<= 0.03`), and `edited_cli.png` is
+readable with `PSNR >= 25 dB` and `SSIM >= 0.90`, yet `xcfdiff` or `imgdiff strict` reports
+`match: false`.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, with both `xcfdiff`
+and `imgdiff strict` reporting `match: true` and all required GUI screenshots present.
+''',
+]

@@ -1,0 +1,45 @@
+[cua]
+max_turns = 130
+
+[[criterion]]
+id = "color_hue_sat_and_levels"
+weight = 1.0
+type = "rubric"
+description = '''
+Interactive Hue-Saturation and Levels color adjustments with live preview and Value histogram.
+
+All of these must hold on `scene.png`:
+(1) Opening Colors > Hue-Saturation..., setting Master Hue to `{P:hue_shift}` and Saturation to
+`{P:sat_shift}` (leaving other settings at reference defaults), updates the canvas live preview
+identically in both programs and commits cleanly on OK;
+(2) Opening Colors > Levels... displays the default `Value` channel histogram and controls (leaving
+Channel at `Value`, transfer settings, and Merge filter at reference defaults); setting the midtone
+Gamma (middle input control) to `{P:levels_gamma}` updates the canvas live preview identically and
+commits cleanly on OK;
+(3) Exporting `adjusted.png` via File > Export As... matches the reference pixels in
+`/cua/bin/inspect imgdiff /cua/sub/adjusted.png /cua/ref/adjusted.png strict` (`match: true`).
+
+Steps, the same in both programs:
+Start both on `scene.png` (keep embedded profile and close Welcome if shown); open Colors >
+Hue-Saturation..., enter Hue `{P:hue_shift}` and Saturation `{P:sat_shift}`, screenshot both
+showing the dialog and live canvas preview, then click OK; open Colors > Levels... (leaving Channel
+on default `Value`), enter midtone Gamma `{P:levels_gamma}`, screenshot both showing the `Value`
+histogram and live canvas preview, then click OK; export `adjusted.png` via File > Export As... in
+both and run `/cua/bin/inspect imgdiff /cua/sub/adjusted.png /cua/ref/adjusted.png strict`.
+'''
+levels = [
+  '''
+No higher level applies: either color dialog fails to open, changes fail to apply on commit, or
+`adjusted.png` is missing/unreadable or fails `imgdiff strict` (`match: false` due to pixel
+mismatch rather than an inspector infrastructure error).
+''',
+  '''
+Only this case (strictly below full credit): both adjustments apply accurately on commit and
+`adjusted.png` passes `imgdiff strict` (`match: true`), but one dialog is missing its live canvas
+preview or `Value` histogram display during interactive editing.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, including live
+canvas previews, `Value` histogram display, and `imgdiff strict` reporting `match: true`.
+''',
+]

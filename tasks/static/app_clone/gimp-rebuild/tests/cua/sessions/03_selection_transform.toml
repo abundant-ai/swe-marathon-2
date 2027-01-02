@@ -1,0 +1,56 @@
+[cua]
+max_turns = 130
+
+[[criterion]]
+id = "selection_feather_and_transform"
+weight = 1.0
+type = "rubric"
+description = '''
+Selection creation with feathering, fill, image scaling, and horizontal flip transform.
+
+All of these must hold on `scene.png`:
+(1) Selecting an interior region with Rectangle Select, applying Select > Feather... with radius
+`{P:feather_px}` px, filling it with the foreground color, deselecting, and exporting intermediate
+`feathered.png` produces a softly feathered colored rectangle whose transition width and edge band
+match the reference in `/cua/bin/inspect imgdiff /cua/sub/feathered.png /cua/ref/feathered.png
+feather` (`match: true`);
+(2) Opening Image > Scale Image..., clicking inside the Width field to enter `{P:scale_width}` px
+and pressing `Tab` (with aspect-ratio chain linked so Height scales proportionally), and clicking
+Scale updates the canvas dimensions identically in both programs;
+(3) Applying Image > Transform > Flip Horizontally mirrors the image identically in both;
+(4) Exporting `transformed.png` via File > Export As... yields exact matching dimensions in
+`/cua/bin/inspect imginfo /cua/sub/transformed.png` vs `/cua/bin/inspect imginfo
+/cua/ref/transformed.png` and matching pixels in `/cua/bin/inspect imgdiff
+/cua/sub/transformed.png /cua/ref/transformed.png transform` (`match: true`).
+
+Steps, the same in both programs:
+Start both on `scene.png` (keep embedded profile and close Welcome if shown); choose Rectangle
+Select (`R`) and use Tool Options Fixed Position/Size (Position `80, 60`, Size `200, 140`) or
+identical selection bounds in both so selections match exactly; open Select > Feather..., enter
+`{P:feather_px}`, OK; Edit > Fill with FG Color, then Select > None and screenshot both; export
+intermediate `feathered.png` via File > Export As... in both and run `/cua/bin/inspect imgdiff
+/cua/sub/feathered.png /cua/ref/feathered.png feather`; open Image > Scale Image..., explicitly click
+inside the Width spinbutton, replace its value with `{P:scale_width}`, press `Tab` to verify the
+linked Height updates proportionally, click Scale, and screenshot both; run Image > Transform > Flip
+Horizontally and screenshot both; export `transformed.png` in both and run `/cua/bin/inspect imginfo
+/cua/sub/transformed.png`, `/cua/bin/inspect imginfo /cua/ref/transformed.png`, and `/cua/bin/inspect
+imgdiff /cua/sub/transformed.png /cua/ref/transformed.png transform`.
+'''
+levels = [
+  '''
+No higher level applies: selection, feathering, scaling, flipping, or export fails, `feathered.png`
+fails `imgdiff feather` (wrong feather radius/width), `imginfo` dimensions differ, horizontal
+orientation is wrong, or `transformed.png` has `SSIM < 0.90`.
+''',
+  '''
+Only this case (strictly below full credit): `feathered.png` passes `imgdiff feather` (`match:
+true`), exact `imginfo` dimensions and horizontal flip match, and `transformed.png` has `SSIM >=
+0.90`, but slight resampling interpolation variation causes `imgdiff transform` to report `match:
+false`.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, with `imgdiff
+feather` reporting `match: true`, matching `imginfo` dimensions, and `imgdiff transform` reporting
+`match: true`.
+''',
+]

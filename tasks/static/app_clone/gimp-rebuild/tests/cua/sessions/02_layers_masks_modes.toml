@@ -1,0 +1,62 @@
+[cua]
+max_turns = 140
+
+[[criterion]]
+id = "layers_blend_and_mask"
+weight = 1.0
+type = "rubric"
+description = '''
+Creating a colored layer, setting Multiply blend mode and opacity, adding and editing a layer mask,
+persisting to XCF, verifying reopened mask editability in GUI, and exporting the composite PNG.
+
+All of these must hold on `scene.png`:
+(1) Setting the foreground color to non-black RGB `220, 70, 50` (`#dc4632`), creating a new layer
+named `TintOverlay` (Layer > New Layer...) filled with Foreground Color, and changing its Mode in
+the Layers dockable to `Multiply` and Opacity to `{P:blend_opacity}`% updates the canvas visibly
+identically in both programs (proving genuine Multiply compositing rather than Normal blending);
+(2) Adding a White (full opacity) layer mask via Layer > Mask > Add Layer Mask..., resetting the
+foreground color to black (`0, 0, 0`), selecting the left half of the canvas (`240x360`), and
+filling that region of the mask with black reveals the un-tinted `scene.png` on the left half while
+keeping the warm reddish Multiply tint on the right half;
+(3) Saving via File > Save As... to `composite.xcf` matches the reference XCF structure in
+`/cua/bin/inspect xcfdiff /cua/sub/composite.xcf /cua/ref/composite.xcf` (`match: true`), and
+stopping + reopening `composite.xcf` in the GUI preserves `TintOverlay`, its `Multiply` mode,
+`{P:blend_opacity}`% opacity, and an actively editable layer mask (proven by clicking the reopened
+mask thumbnail, filling it white so the left half darkens with the tint, and pressing `Ctrl+Z`
+without resaving);
+(4) Exporting via File > Export As... to `composite.png` matches the reference pixels in
+`/cua/bin/inspect imgdiff /cua/sub/composite.png /cua/ref/composite.png filter` (`match: true`).
+
+Steps, the same in both programs:
+Start both on `scene.png` (keep embedded profile and close Welcome if shown); set Foreground Color
+to RGB `220, 70, 50` (`#dc4632`) in both; open Layer > New Layer..., name it `TintOverlay`, fill
+type Foreground Color, OK; set `TintOverlay` Mode to `Multiply` and Opacity to `{P:blend_opacity}`%
+and screenshot both; choose Layer > Mask > Add Layer Mask... (White), Add; reset Foreground Color
+to black (`0, 0, 0`, e.g. press `D`); select the Rectangle Select tool (`R`) and select the left
+half (`x=0, y=0, width=240, height=360` using Fixed Position/Size or identical drag in both), fill
+the mask selection with black (`Edit > Fill with FG Color`), `Select > None`, and screenshot both;
+File > Save As... `composite.xcf` and run `/cua/bin/inspect xcfdiff /cua/sub/composite.xcf
+/cua/ref/composite.xcf`; File > Export As... `composite.png` and run `/cua/bin/inspect imgdiff
+/cua/sub/composite.png /cua/ref/composite.png filter`; stop both with `/cua/bin/stop-all`, reopen
+`composite.xcf` in both, and screenshot both showing the persisted split mask and Multiply mode;
+click the layer mask thumbnail on `TintOverlay`, fill the mask with white (`Edit > Fill with BG
+Color` with white background) so the mask turns all white and tints the left half too, screenshot
+both to prove live editability, then press `Ctrl+Z` (Undo) without resaving.
+'''
+levels = [
+  '''
+No higher level applies: layer creation, non-black Multiply blending, mask editing, XCF persistence
+(`xcfdiff` fails), reopened live mask editability, or PNG export fails, or `composite.png` has
+`SSIM < 0.85` in `imgdiff`.
+''',
+  '''
+Only this case (strictly below full credit): GUI workflow, `xcfdiff` (`match: true`), and reopened
+live mask editability all pass, but a slight mask boundary alignment offset causes `imgdiff filter`
+to report `match: false` while `SSIM >= 0.85` and both halves show the expected Multiply vs
+un-tinted contrast.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference, including reopened
+live mask editability and both `xcfdiff` and `imgdiff filter` reporting `match: true`.
+''',
+]
