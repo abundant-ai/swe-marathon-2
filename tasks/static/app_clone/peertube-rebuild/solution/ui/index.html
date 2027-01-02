@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PeerTube Local</title>
   <link rel="stylesheet" href="/app/app.css">
+  <script src="/app/live.js" defer data-viewer-bridge="http://127.0.0.1:8770"></script>
+  <script src="/app/broadcast.js" defer></script>
   <script src="/app/app.js" defer></script>
 </head>
 <body>
@@ -15,9 +17,11 @@
       <nav aria-label="Main navigation">
         <button class="nav-item active" data-view="browse"><span>◫</span> Browse videos</button>
         <button class="nav-item" data-view="following"><span>♡</span> My following</button>
+        <button class="nav-item" data-view="followers"><span>♙</span> My followers</button>
         <button class="nav-item" data-view="channel"><span>▦</span> Channels</button>
         <button class="nav-item" data-view="upload"><span>↑</span> Publish video</button>
         <button class="nav-item" data-view="lives"><span>◉</span> Live resources</button>
+        <button class="nav-item" data-view="broadcast"><span>●</span> Go live</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-note">Connected to the local PeerTube rebuild.</div>
@@ -46,13 +50,73 @@
         </section>
 
         <section id="followingView" class="view" hidden>
-          <div class="eyebrow">Video space</div><h1>My following</h1><p class="muted">Browse the channels you follow.</p>
+          <h1>My following</h1><p class="muted">Open a creator’s profile or join a live stream.</p>
           <div id="followingList" class="following-list"></div>
+        </section>
+
+        <section id="profileView" class="view" hidden>
+          <h1 id="profileName"></h1>
+          <div id="profileChannels" class="following-list"></div>
+        </section>
+
+        <section id="followersView" class="view" hidden>
+          <div class="heading-row"><h1>My followers</h1><button class="button primary" data-view="broadcast">Go live</button></div>
+          <p class="muted">People following your channels</p>
+          <div id="followersList" class="following-list" aria-live="polite"></div>
+        </section>
+
+        <section id="broadcastView" class="view" hidden>
+          <h1>Go live</h1>
+          <p id="broadcastHint" class="muted">Sign in to start a stream.</p>
+          <div id="liveCreateCard" class="card" hidden>
+            <form id="liveForm">
+              <label for="broadcastChannel">Your channel</label>
+              <select id="broadcastChannel"></select>
+              <div id="newBroadcastChannel" hidden>
+                <label for="broadcastChannelName">New channel name</label>
+                <input id="broadcastChannelName" maxlength="100">
+              </div>
+              <label for="liveTitle">Stream title</label>
+              <input id="liveTitle" maxlength="200" required placeholder="What are you streaming?">
+              <label for="broadcastAudience">Who can watch live?</label>
+              <select id="broadcastAudience">
+                <option value="public">Everyone</option>
+                <option value="followers">Followers only</option>
+              </select>
+              <p class="helper">Only you can watch the replay after the stream ends.</p>
+              <label id="permanentOption"><input id="permanentRoom" type="checkbox"> Reuse this room for future streams</label>
+              <label for="broadcastSource">Source</label>
+              <select id="broadcastSource">
+                <option value="camera">Camera and microphone</option>
+                <option value="file">Local video</option>
+                <option value="external">External publisher (OBS or FFmpeg)</option>
+              </select>
+              <div id="broadcastFileWrap" hidden><label for="broadcastFile">Video file</label><input id="broadcastFile" type="file" accept="video/*"></div>
+              <p id="broadcastHelp" class="helper">Allow camera and microphone access. Keep this page open while broadcasting.</p>
+              <button id="startBroadcast" class="button primary">Start live stream</button>
+            </form>
+          </div>
         </section>
 
         <section id="watchView" class="view" hidden>
           <button id="backButton" class="text-button">← Back to browse</button>
-          <div class="watch-layout"><div><div class="player-shell"><video id="player" controls preload="metadata" playsinline></video><div id="playerMessage" class="player-message" hidden></div></div><h1 id="watchTitle" class="watch-title">Video</h1><div id="watchMeta" class="watch-meta"></div><div class="watch-actions"><button id="copyVideoId" class="button subtle">Copy video ID</button><a id="nativeWatchLink" class="button subtle" target="_blank" rel="noopener">Open native player ↗</a><button id="privateLoadButton" class="button subtle" hidden>Load private video</button></div><div id="privateHelp" class="helper" hidden>Private playback uses your session token and loads the media into browser memory. Use small files for this test.</div></div><aside class="watch-side card"><div class="eyebrow">Video details</div><dl id="videoDetails"></dl><div id="videoOwnerTools" hidden><h3>Manage video</h3><form id="videoEditForm"><label for="videoTitleEdit">Title</label><input id="videoTitleEdit" required maxlength="200"><label for="videoPrivacyEdit">Visibility</label><select id="videoPrivacyEdit"><option value="public">Public</option><option value="private">Private</option></select><button class="button dark full">Save changes</button></form><button id="deleteVideoButton" class="button danger full">Delete video</button></div></aside></div>
+          <div class="watch-layout"><div><div class="player-shell"><video id="player" controls preload="metadata" playsinline></video><div id="playerMessage" class="player-message" hidden></div></div><h1 id="watchTitle" class="watch-title">Video</h1><div id="watchMeta" class="watch-meta"></div><div class="watch-actions"><button id="copyVideoId" class="button subtle">Copy video ID</button><a id="nativeWatchLink" class="button subtle" target="_blank" rel="noopener">Open native player ↗</a><button id="privateLoadButton" class="button subtle" hidden>Load private video</button></div><div id="privateHelp" class="helper" hidden>Private playback uses your session token and loads the media into browser memory. Use small files for this test.</div>
+              <section id="videoInteractions" class="card video-interactions" hidden>
+                <div class="watch-actions rating-row">
+                  <button id="videoUpvoteButton" class="button subtle" aria-pressed="false" disabled>↑ Upvote · 0</button>
+                  <button id="videoDownvoteButton" class="button subtle" aria-pressed="false" disabled>↓ Downvote · 0</button>
+                </div>
+                <div class="section-heading"><h2 id="videoCommentHeading">Comments</h2><button id="refreshVideoComments" class="button subtle">Refresh</button></div>
+                <p id="videoInteractionStatus" class="helper" role="status"></p>
+                <p id="videoSignInHint" class="helper">Sign in to comment or vote.</p>
+                <form id="videoCommentForm" hidden>
+                  <div id="videoReplyTarget" class="reply-target" hidden><span id="videoReplyLabel"></span><button id="cancelVideoReply" type="button" class="text-button">Cancel reply</button></div>
+                  <label for="videoCommentText">Leave a comment</label>
+                  <textarea id="videoCommentText" maxlength="1000" rows="3" required></textarea>
+                  <button id="postVideoComment" class="button primary">Post comment</button>
+                </form>
+                <div id="videoComments" class="video-comments" aria-live="polite"></div>
+              </section></div><aside class="watch-side card"><div class="eyebrow">Video details</div><dl id="videoDetails"></dl><div id="videoOwnerTools" hidden><h3>Manage video</h3><form id="videoEditForm"><label for="videoTitleEdit">Title</label><input id="videoTitleEdit" required maxlength="200"><label for="videoPrivacyEdit">Visibility</label><select id="videoPrivacyEdit"><option value="public">Public</option><option value="private">Private</option></select><button class="button dark full">Save changes</button></form><button id="deleteVideoButton" class="button danger full">Delete video</button></div></aside></div>
         </section>
 
         <section id="channelView" class="view" hidden>
@@ -66,7 +130,37 @@
         </section>
 
         <section id="livesView" class="view" hidden>
-          <div class="eyebrow">Creator space</div><h1>Live resources</h1><p class="muted">Create and inspect live resource records. Live ingestion is not yet implemented.</p><div class="two-col"><div class="card"><h2>Live resources in this channel</h2><div id="liveList" class="list-empty">No channel selected.</div></div><div class="card"><h2>Create live record</h2><form id="liveForm"><label for="liveTitle">Title</label><input id="liveTitle" maxlength="200" required><button class="button dark">Create record</button></form></div></div>
+          <div class="heading-row"><h1>Live streams</h1><button class="button primary" data-view="broadcast">Go live</button></div>
+          <div id="liveList" class="video-grid"></div>
+        </section>
+        <section id="liveWatchView" class="view" hidden>
+          <button id="liveBackButton" class="text-button">← Back to live streams</button>
+          <div class="watch-layout">
+            <div>
+              <div class="player-shell"><video id="livePlayer" controls autoplay muted playsinline></video><div id="livePlayerMessage" class="player-message">Waiting for the publisher…</div></div>
+              <div class="live-heading"><h1 id="liveWatchTitle" class="watch-title">Live stream</h1><span id="liveStatus" class="live-status">offline</span><span id="liveViewers" class="watch-meta" aria-live="polite">0 viewers</span></div>
+              <p id="liveClock" class="watch-meta">Waiting for live media</p>
+              <div class="watch-actions" id="broadcastControls" hidden>
+                <button id="endBroadcast" class="button danger">End stream</button>
+                <button id="copyLiveLink" class="button subtle">Copy live link</button>
+              </div>
+              <p id="liveChannelName" class="watch-meta"></p>
+              <button id="restartRoom" class="button primary" hidden>Start again</button>
+              <button id="followLiveChannel" class="button subtle" hidden>Follow channel</button>
+              <div class="watch-actions"><button id="goLiveButton" class="button primary">Go to live</button><button id="watchReplayButton" class="button primary" hidden>Watch replay</button><button id="liveVoteButton" class="button subtle">↑ Upvote · 0</button></div>
+              <section id="roomHistory" class="card live-publisher" hidden>
+                <h3>Session history</h3>
+                <div id="sessionList"></div>
+              </section>
+              <div id="livePublisherTools" class="card live-publisher" hidden><h3>Publisher details</h3><label for="liveStreamKey">Stream key (keep private)</label><input id="liveStreamKey" readonly type="password"><button id="revealLiveKey" class="button subtle">Show key</button><div id="rtmpPublisherDetails" hidden>
+                <label for="rtmpServerUrl">RTMP server URL</label><input id="rtmpServerUrl" readonly>
+                <label for="rtmpStreamKey">RTMP stream key</label><input id="rtmpStreamKey" readonly type="password">
+                <button id="revealRtmpKey" class="button subtle" type="button">Show RTMP key</button>
+                <p class="helper">Use these values in your RTMP publisher, such as FFmpeg or OBS. Publish on the service host or use SSH forwarding to the RTMP port.</p>
+              </div><p class="helper" id="livePublishCommand"></p></div>
+            </div>
+            <aside class="watch-side card live-comments"><h2>Comments</h2><div id="liveComments"></div><form id="liveCommentForm"><label for="liveCommentText">Leave a comment</label><textarea id="liveCommentText" maxlength="1000" rows="3" required></textarea><button class="button primary full">Post comment</button></form><p id="liveSignInHint" class="helper" hidden>Sign in to comment or upvote.</p></aside>
+          </div>
         </section>
       </main>
     </div>
