@@ -1,0 +1,10 @@
+# Private material, never committed: the hidden cases with their expected outputs and the private
+# schema tokens (tests/private/), staged from the private store by scripts/stage_private.py before
+# packaging; scratch work and bundles (experiment/).
+tests/private/
+experiment/
+__pycache__/
+*.pyc
+.ruff_cache/
+# Public schema build inputs are prepared from the existing cache, not committed.
+/environment/schemas/iso15118-20/

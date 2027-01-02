@@ -1,0 +1,8 @@
+{
+ "header": {
+  "options": true
+ },
+ "strict": true,
+ "valueMaxLength": 16,
+ "schemaId": "passport-2"
+}

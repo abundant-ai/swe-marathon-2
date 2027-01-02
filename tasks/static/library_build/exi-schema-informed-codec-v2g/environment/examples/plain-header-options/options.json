@@ -1,0 +1,9 @@
+{
+ "header": {
+  "cookie": true,
+  "options": true
+ },
+ "preserve": {
+  "lexicalValues": true
+ }
+}
