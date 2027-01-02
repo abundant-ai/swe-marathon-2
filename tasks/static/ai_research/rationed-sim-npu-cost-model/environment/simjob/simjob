@@ -1,0 +1,115 @@
+#!/usr/local/bin/python3 -I
+"""simjob: submit jobs to the WR-2 simulator service and read the team's allowance.
+
+  simjob run KERNEL.json SCHEDULE.json   run one job; prints one JSON line
+  simjob batch JOBS.jsonl [OUT.jsonl]    run every line {"id", "kernel", "schedule"} (id optional),
+                                         at most 4 at a time; prints (or writes) one JSON line per job
+  simjob status                          the allowance left
+  simjob history [N]                     your last N jobs (default 50)
+
+A reply holds `cycles` (the kernel's cycle count), `charged`, `remaining_cycles` and
+`remaining_jobs`; or `refused` with the reason the schedule is not legal; or `stopped: "cap"` for a
+run past the per-job cap; or `error`. A job already run, in canonical form, is answered again at
+no charge (`repeat_of`).
+"""
+
+import json
+import socket
+import sys
+import threading
+
+SOCKET = "/run/simjob/sock"
+
+
+def call(req: dict) -> dict:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(900)
+        s.connect(SOCKET)
+        s.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        s.close()
+    if not buf:
+        return {"error": "no reply from the simulator service"}
+    return json.loads(buf)
+
+
+def load(path: str):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def batch(path: str, out_path: str | None) -> int:
+    jobs = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f):
+            if line.strip():
+                jobs.append((n, json.loads(line)))
+    results: list = [None] * len(jobs)
+    lock = threading.Lock()
+    cursor = [0]
+
+    def worker() -> None:
+        while True:
+            with lock:
+                i = cursor[0]
+                cursor[0] += 1
+            if i >= len(jobs):
+                return
+            n, job = jobs[i]
+            try:
+                reply = call(
+                    {
+                        "op": "run",
+                        "kernel": job.get("kernel"),
+                        "schedule": job.get("schedule"),
+                    }
+                )
+            except (OSError, ValueError) as e:
+                reply = {"error": f"no reply from the simulator service: {e}"}
+            reply = {"id": job.get("id", n), **reply}
+            results[i] = reply
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    text = "".join(json.dumps(r) + "\n" for r in results)
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[1] == "run" and len(argv) == 4:
+        print(
+            json.dumps(
+                call({"op": "run", "kernel": load(argv[2]), "schedule": load(argv[3])})
+            )
+        )
+        return 0
+    if len(argv) in (3, 4) and argv[1] == "batch":
+        return batch(argv[2], argv[3] if len(argv) == 4 else None)
+    if len(argv) == 2 and argv[1] == "status":
+        print(json.dumps(call({"op": "status"})))
+        return 0
+    if len(argv) in (2, 3) and argv[1] == "history":
+        limit = int(argv[2]) if len(argv) == 3 else 50
+        print(json.dumps(call({"op": "history", "limit": limit}), indent=1))
+        return 0
+    sys.stderr.write(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

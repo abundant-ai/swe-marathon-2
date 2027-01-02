@@ -1,0 +1,210 @@
+{
+ "kernel": {
+  "family": "layout",
+  "rows": 512,
+  "cols": 6144,
+  "name": "conformer-feature-major"
+ },
+ "measured": [
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128,
+     "cols": 64
+    },
+    "loop_order": "cr",
+    "buffering": 1,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "X": 0,
+      "Y": 2
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 0
+   },
+   "cycles": 1290899
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 64,
+     "cols": 32
+    },
+    "loop_order": "cr",
+    "buffering": 2,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "Y": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128
+   },
+   "cycles": 2541969
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 64,
+     "cols": 64
+    },
+    "loop_order": "rc",
+    "buffering": 1,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "X": 0,
+      "Y": 2
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 1750269
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128,
+     "cols": 64
+    },
+    "loop_order": "cr",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "X": 0,
+      "Y": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0
+   },
+   "cycles": 1290899
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 16,
+     "cols": 64
+    },
+    "loop_order": "rc",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "X": 0,
+      "Y": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 0
+   },
+   "cycles": 4166075
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128,
+     "cols": 64
+    },
+    "loop_order": "rc",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "Y": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 0
+   },
+   "cycles": 1290899
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128,
+     "cols": 16
+    },
+    "loop_order": "rc",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "Y": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128
+   },
+   "cycles": 3537707
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 128,
+     "cols": 32
+    },
+    "loop_order": "rc",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "Y": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128
+   },
+   "cycles": 1937927
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 64,
+     "cols": 32
+    },
+    "loop_order": "cr",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 0,
+      "Y": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 2541969
+  },
+  {
+   "schedule": {
+    "tile": {
+     "rows": 32,
+     "cols": 16
+    },
+    "loop_order": "rc",
+    "buffering": 1,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "X": 1,
+      "Y": 1
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 128
+   },
+   "cycles": 6199469
+  }
+ ]
+}

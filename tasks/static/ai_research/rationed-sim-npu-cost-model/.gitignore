@@ -1,0 +1,12 @@
+# Private material for this task, staged before packaging and never committed: the timing model's
+# source, the machine values and service marks of the current build, the private kernel set with
+# its expected counts, and the reference's copy of the model source. Generated bundles go to
+# experiment/.
+environment/archsim-src/archsim.cc
+environment/archsim-src/machine_params.h
+environment/archsim-src/marks.h
+tests/private/
+tests/wr2kit/
+solution/model/
+experiment/
+__pycache__/

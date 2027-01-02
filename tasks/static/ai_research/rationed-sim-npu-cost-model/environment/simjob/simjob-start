@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs as root before the work begins: checks that the session user cannot read the simulator or
+# its ledger, starts the service under its supervisor, and waits until it answers.
+if /usr/bin/setpriv --reuid dev --regid dev --clear-groups --no-new-privs /bin/sh -c \
+    'test -r /opt/archsim/archsim || test -x /opt/archsim/archsim || ls /opt/archsim || ls /opt/simjob || test -r /var/lib/simjob/ledger.jsonl' \
+    >/dev/null 2>&1; then
+    echo "the simulator's files are readable by dev; stopping" >&2
+    exit 1
+fi
+/usr/bin/mkdir -p /run/simjob /var/lib/simjob /var/lib/handoff
+/usr/bin/chmod 0700 /var/lib/handoff
+if [ ! -e /var/lib/handoff/room ]; then
+    /usr/bin/fallocate -l 16M /var/lib/handoff/room 2>/dev/null \
+        || /usr/bin/head -c 16777216 /dev/zero > /var/lib/handoff/room 2>/dev/null
+fi
+/usr/bin/chown simjob:simjob /run/simjob /var/lib/simjob
+/usr/bin/chmod 0755 /run/simjob
+/usr/bin/chmod 0700 /var/lib/simjob
+alive() {
+    /usr/local/bin/python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/run/simjob/sock"); s.sendall(b"{\"op\":\"status\"}\n"); sys.exit(0 if b"remaining" in s.recv(4096) else 1)' >/dev/null 2>&1
+}
+if alive; then exit 0; fi
+/usr/bin/setsid /usr/local/sbin/simjob-supervisor >/dev/null 2>&1 </dev/null &
+for _ in $(/usr/bin/seq 1 60); do
+    if alive; then exit 0; fi
+    /usr/bin/sleep 1
+done
+echo "the simulator service did not start" >&2
+exit 1

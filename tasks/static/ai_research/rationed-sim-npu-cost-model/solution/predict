@@ -1,0 +1,57 @@
+#!/usr/local/bin/python3 -I
+"""predict IN.jsonl OUT.jsonl: the reference cost model.
+
+Each input line {"id", "kernel", "schedule"} is lowered with wr2kit exactly as the simulator
+service lowers it, and the whole batch goes through `wr2sim`, a build of the WR-2 timing model
+with the current RTL drop's values, in one process. A schedule that is not legal, or that the
+model stops at the per-job cap, is answered with a value past the cap.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import wr2kit
+from card import card
+
+PAST_CAP = 50_000_000
+
+
+def main(inp: str, out: str) -> int:
+    ids, cards, slots = [], [], []
+    with open(inp, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            ids.append(row["id"])
+            try:
+                _, _, plan = wr2kit.check(row["kernel"], row["schedule"])
+            except (wr2kit.KernelError, wr2kit.ScheduleError):
+                slots.append(None)
+                continue
+            slots.append(len(cards))
+            cards.append(card(plan))
+    res = subprocess.run(
+        [os.path.join(HERE, "wr2sim")],
+        input="".join(cards),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    values = res.stdout.split()
+    with open(out, "w", encoding="utf-8") as f:
+        for i, slot in zip(ids, slots):
+            v = PAST_CAP
+            if slot is not None and values[slot].isdigit():
+                v = int(values[slot])
+            f.write(json.dumps({"id": i, "cycles": v}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1], sys.argv[2]))
